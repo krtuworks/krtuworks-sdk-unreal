@@ -1005,8 +1005,16 @@ void Client::signOut()
         std::lock_guard<std::mutex> lock(impl_->stateMutex);
         owner = impl_->sessionOwner;
     }
-    if (owner == ticket.subject) impl_->sessions.end();
-    impl_->identity.finishSignOut(ticket);
+    // A new sign-in of the same player keeps the session going: only the sign-in the sign-out is for ends it.
+    const bool ended = owner == ticket.subject && impl_->identity.holds(ticket);
+    if (ended) impl_->sessions.end();
+    const bool signedOut = impl_->identity.finishSignOut(ticket);
+    // The player signed in again in another instance while this one ended the session: it plays on, with a session.
+    const auto player = impl_->identity.player();
+    if (ended && !signedOut && !impl_->stopping.load() && player && player->subject == ticket.subject && !impl_->sessions.session() && impl_->sessionsWanted())
+    {
+        quietly([this] { impl_->sessions.open(); });
+    }
 }
 
 void Client::ready()

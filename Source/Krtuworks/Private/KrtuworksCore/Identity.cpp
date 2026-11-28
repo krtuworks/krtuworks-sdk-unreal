@@ -1018,7 +1018,13 @@ SignOutTicket Identity::beginSignOut()
     return ticket;
 }
 
-void Identity::finishSignOut(const SignOutTicket& ticket)
+bool Identity::holds(const SignOutTicket& ticket) const
+{
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return (tokens_ ? std::optional<std::string>(tokens_->subject) : std::nullopt) == ticket.subject && (tokens_ ? tokens_->signIn : std::nullopt) == ticket.signIn;
+}
+
+bool Identity::finishSignOut(const SignOutTicket& ticket)
 {
     bool cleared = false;
     std::optional<std::string> refreshToken;
@@ -1029,6 +1035,8 @@ void Identity::finishSignOut(const SignOutTicket& ticket)
         if (cleared)
         {
             adopt(std::nullopt);
+            // Told under the lock: a sign-in waiting for it is told after, so a late notice never follows a newer sign-in.
+            emit(IdentityChange{"signed_out", std::nullopt, false, false, std::string("signed_out"), std::nullopt, std::nullopt});
             // The same player may have refreshed meanwhile: the token to revoke is the one held now.
             if (stored && stored->via == "oidc") refreshToken = stored->refreshToken;
         }
@@ -1048,6 +1056,6 @@ void Identity::finishSignOut(const SignOutTicket& ticket)
             // Offline: the token expires on its own.
         }
     }
-    if (cleared) emit(IdentityChange{"signed_out", std::nullopt, false, false, std::string("signed_out"), std::nullopt, std::nullopt});
+    return cleared;
 }
 }  // namespace krtu::detail

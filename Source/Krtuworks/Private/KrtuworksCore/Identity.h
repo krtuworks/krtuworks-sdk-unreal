@@ -193,8 +193,10 @@ public:
     /// sign-ins and guests started before it are stopped now, and it names the player it is for.
     SignOutTicket beginSignOut();
     /// The second half: forgets the player the sign-out was started for. A player who signed in while the
-    /// caller was busy stays signed in; the old player's token is revoked either way.
-    void finishSignOut(const SignOutTicket& ticket);
+    /// caller was busy stays signed in; the old player's token is revoked either way. Says whether it signed out.
+    bool finishSignOut(const SignOutTicket& ticket);
+    /// The sign-in a sign-out was started for is still the one this instance plays with.
+    bool holds(const SignOutTicket& ticket) const;
 
 private:
     std::string key(const std::string& name) const;
