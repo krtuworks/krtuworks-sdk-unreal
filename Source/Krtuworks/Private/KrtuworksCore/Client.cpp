@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <cstdint>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -231,7 +232,11 @@ struct Client::Impl
             std::lock_guard<std::mutex> lock(experimentsMutex);
             experiments.clear();
         }
-        optedOut.store(false);
+        {
+            std::lock_guard<std::mutex> lock(optOutMutex);
+            ++optOutTurn;
+            optedOut.store(false);
+        }
         positions.reset();
         platformSynced.store(false);
     }
@@ -442,14 +447,25 @@ struct Client::Impl
     void readOptOut()
     {
         const auto key = optOutKey();
+        std::uint64_t turn = 0;
+        {
+            std::lock_guard<std::mutex> lock(optOutMutex);
+            turn = ++optOutTurn;
+        }
+        // Another player came in, the choice was set, or a newer read started while this one waited: it is not theirs.
+        const auto apply = [&](bool value) {
+            std::lock_guard<std::mutex> lock(optOutMutex);
+            if (optOutTurn != turn || optOutKey() != key) return false;
+            optedOut.store(value);
+            return true;
+        };
         // A player with nothing kept on this device is on until the server says otherwise.
-        optedOut.store(store->get(key) == std::optional<std::string>("true"));
+        if (!apply(store->get(key) == std::optional<std::string>("true"))) return;
         if (!identity.player()) return;
         const auto answer = api.player("/v1/me/telemetry-opt-out", PlayerCall());
-        // Another player came in while the answer was on its way: it is not theirs.
-        if (optOutKey() != key) return;
-        optedOut.store(answer.body().getBool("optedOut") == std::optional<bool>(true));
-        store->set(key, optedOut.load() ? "true" : "false");
+        const bool value = answer.body().getBool("optedOut") == std::optional<bool>(true);
+        if (!apply(value)) return;
+        store->set(key, value ? "true" : "false");
     }
 
     bool bugFixedTold(const BugReportView& report)
@@ -853,6 +869,9 @@ struct Client::Impl
     std::chrono::steady_clock::time_point started;
 
     std::atomic<bool> optedOut{false};
+    // Bumped by each read, set and player change under optOutMutex: a read that is overtaken leaves the choice alone.
+    std::mutex optOutMutex;
+    std::uint64_t optOutTurn = 0;
     std::atomic<bool> firstLaunchOffline{false};
     std::mutex experimentsMutex;
     std::map<std::string, Json> experiments;
@@ -1164,9 +1183,15 @@ void Client::setTelemetryOptOut(bool optOut)
     PlayerCall call;
     call.method = "PUT";
     call.json = Json::object({{"optedOut", optOut}});
+    const auto key = impl_->optOutKey();
     impl_->api.player("/v1/me/telemetry-opt-out", call);
-    impl_->optedOut.store(optOut);
-    impl_->store->set(impl_->optOutKey(), optOut ? "true" : "false");
+    {
+        std::lock_guard<std::mutex> lock(impl_->optOutMutex);
+        ++impl_->optOutTurn;
+        // The choice is the player's who made it: one who signed in meanwhile keeps their own.
+        if (impl_->optOutKey() == key) impl_->optedOut.store(optOut);
+    }
+    impl_->store->set(key, optOut ? "true" : "false");
 }
 
 void Client::incrementStat(const std::string& key, double by)
