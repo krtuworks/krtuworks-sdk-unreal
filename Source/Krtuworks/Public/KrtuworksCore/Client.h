@@ -79,6 +79,7 @@ public:
     DeviceLink startDeviceLink(const std::optional<std::string>& deviceName = std::nullopt);
     /// Waits until the player approved the code on another device.
     Player finishDeviceLink(const DeviceLink& link, const CancelToken& cancel = CancelToken());
+    /// Sends what is queued, ends the session and forgets the player. Whom it signs out is fixed when it starts: a player who signs in while the queue is being sent stays signed in, with their session.
     void signOut();
     /// Waits for the work that follows a player's arrival (tests, or a game that wants to know it is done).
     void ready();

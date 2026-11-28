@@ -25,9 +25,19 @@ struct StoredTokens
     std::optional<std::string> refreshToken;
     /// `oidc` (the token endpoint) or `device` (a console: refreshed through the device broker).
     std::string via = "oidc";
+    /// Marks one sign-in: a refresh keeps it, a new sign-in (also of the same player) gets a new one. Absent in tokens stored before it existed.
+    std::optional<std::string> signIn;
 
     Json toJson() const;
     static std::optional<StoredTokens> fromJson(const Json& json);
+};
+
+/// Whom a sign-out is for, taken when it starts: the player then, and that player's refresh token (kept only when it is revoked at the token endpoint).
+struct SignOutTicket
+{
+    std::optional<std::string> subject;
+    std::optional<std::string> signIn;
+    std::optional<std::string> refreshToken;
 };
 
 struct GuestRequest
@@ -179,6 +189,12 @@ public:
 
     /// Forgets the player on this device (a guest's key stays: signing in as the guest again reaches it).
     void signOut();
+    /// The first half of a sign-out, before the caller's own work (sending the queue, ending the session):
+    /// sign-ins and guests started before it are stopped now, and it names the player it is for.
+    SignOutTicket beginSignOut();
+    /// The second half: forgets the player the sign-out was started for. A player who signed in while the
+    /// caller was busy stays signed in; the old player's token is revoked either way.
+    void finishSignOut(const SignOutTicket& ticket);
 
 private:
     std::string key(const std::string& name) const;
@@ -190,7 +206,7 @@ private:
     void saveDeviceKey(const DeviceKey& deviceKey);
     void adopt(const std::optional<StoredTokens>& next);
     Answer token(FormFields fields, const std::string& path = "/oidc/token", const std::optional<std::string>& clientId = std::nullopt);
-    StoredTokens tokensFrom(const Answer& answer, const std::string& kind, const std::optional<StoredTokens>& previous, const std::string& via = "oidc") const;
+    StoredTokens tokensFrom(const Answer& answer, const std::string& kind, const std::optional<StoredTokens>& previous, const std::string& via = "oidc", bool renewal = false) const;
     /// Tokens another instance wrote for a different player are taken up like a sign-in here: the app and the client are told.
     void adoptFromAnotherInstance(const StoredTokens& stored);
     StoredTokens refresh(const std::string& usedAccess);

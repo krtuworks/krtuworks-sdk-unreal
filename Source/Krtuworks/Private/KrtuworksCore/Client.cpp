@@ -998,9 +998,15 @@ Player Client::finishDeviceLink(const DeviceLink& link, const CancelToken& cance
 
 void Client::signOut()
 {
+    const auto ticket = impl_->identity.beginSignOut();
     quietly([this] { flush(); });
-    impl_->sessions.end();
-    impl_->identity.signOut();
+    std::optional<std::string> owner;
+    {
+        std::lock_guard<std::mutex> lock(impl_->stateMutex);
+        owner = impl_->sessionOwner;
+    }
+    if (owner == ticket.subject) impl_->sessions.end();
+    impl_->identity.finishSignOut(ticket);
 }
 
 void Client::ready()

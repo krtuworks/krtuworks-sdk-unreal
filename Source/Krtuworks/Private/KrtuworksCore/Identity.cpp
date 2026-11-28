@@ -51,6 +51,7 @@ Json StoredTokens::toJson() const
     json["accessExpiresAt"] = accessExpiresAt;
     if (refreshToken) json["refreshToken"] = *refreshToken;
     json["via"] = via;
+    if (signIn) json["signIn"] = *signIn;
     return json;
 }
 
@@ -66,6 +67,7 @@ std::optional<StoredTokens> StoredTokens::fromJson(const Json& json)
     t.accessExpiresAt = json.getInt("accessExpiresAt").value_or(0);
     t.refreshToken = json.getString("refreshToken");
     t.via = json.getString("via").value_or("oidc");
+    t.signIn = json.getString("signIn");
     return t;
 }
 
@@ -373,7 +375,7 @@ Answer Identity::token(FormFields fields, const std::string& path, const std::op
     return wire::send(http_, clock_, wire::form(opts_.idOrigin + path, fields));
 }
 
-StoredTokens Identity::tokensFrom(const Answer& answer, const std::string& kind, const std::optional<StoredTokens>& previous, const std::string& via) const
+StoredTokens Identity::tokensFrom(const Answer& answer, const std::string& kind, const std::optional<StoredTokens>& previous, const std::string& via, bool renewal) const
 {
     const auto access = answer.body().getString("access_token");
     if (!access || access->empty()) throw Error("invalid_response", "The token answer carries no access token.");
@@ -397,6 +399,8 @@ StoredTokens Identity::tokensFrom(const Answer& answer, const std::string& kind,
     t.refreshToken = answer.body().getString("refresh_token");
     if (!t.refreshToken && same) t.refreshToken = previous->refreshToken;
     t.via = via;
+    // A refresh keeps the sign-in as it is, also one stored before sign-ins were marked (none).
+    t.signIn = renewal && same ? previous->signIn : std::optional<std::string>(uuidV4());
     return t;
 }
 
@@ -463,7 +467,7 @@ StoredTokens Identity::refresh(const std::string& usedAccess)
     }
     if (answer.status == 200)
     {
-        auto next = tokensFrom(answer, stored->kind, stored, stored->via);
+        auto next = tokensFrom(answer, stored->kind, stored, stored->via, true);
         adopt(next);
         return next;
     }
@@ -678,6 +682,8 @@ StoredTokens Identity::guestAgain(const StoredTokens& stored)
     try
     {
         auto signedIn = guestGrant(std::nullopt, std::nullopt).first;
+        // The guest signing in again with its key in place of a refresh: the same sign-in goes on.
+        if (signedIn.subject == stored.subject) signedIn.signIn = stored.signIn;
         adopt(signedIn);
         return signedIn;
     }
@@ -991,27 +997,57 @@ Player Identity::finishDeviceLink(const DeviceLink& link, const CancelToken& can
 
 void Identity::signOut()
 {
-    std::optional<StoredTokens> stored;
+    finishSignOut(beginSignOut());
+}
+
+SignOutTicket Identity::beginSignOut()
+{
+    auto lock = NamedLocks::take(lockName());
+    auto current = meta();
+    ++current.epoch;
+    current.guestRequest.reset();
+    saveMeta(current);
+    const auto stored = loadTokens();
+    SignOutTicket ticket;
+    if (stored)
+    {
+        ticket.subject = stored->subject;
+        ticket.signIn = stored->signIn;
+        ticket.refreshToken = stored->via == "oidc" ? stored->refreshToken : std::nullopt;
+    }
+    return ticket;
+}
+
+void Identity::finishSignOut(const SignOutTicket& ticket)
+{
+    bool cleared = false;
+    std::optional<std::string> refreshToken;
     {
         auto lock = NamedLocks::take(lockName());
-        auto current = meta();
-        ++current.epoch;
-        current.guestRequest.reset();
-        saveMeta(current);
-        stored = loadTokens();
-        adopt(std::nullopt);
+        const auto stored = loadTokens();
+        cleared = (stored ? std::optional<std::string>(stored->subject) : std::nullopt) == ticket.subject && (stored ? stored->signIn : std::nullopt) == ticket.signIn;
+        if (cleared)
+        {
+            adopt(std::nullopt);
+            // The same player may have refreshed meanwhile: the token to revoke is the one held now.
+            if (stored && stored->via == "oidc") refreshToken = stored->refreshToken;
+        }
+        else
+        {
+            refreshToken = ticket.refreshToken;
+        }
     }
-    if (stored && stored->refreshToken && stored->via == "oidc")
+    if (refreshToken)
     {
         try
         {
-            token({{"token", stored->refreshToken}, {"token_type_hint", std::string("refresh_token")}}, "/oidc/token/revocation");
+            token({{"token", refreshToken}, {"token_type_hint", std::string("refresh_token")}}, "/oidc/token/revocation");
         }
         catch (const Error&)
         {
             // Offline: the token expires on its own.
         }
     }
-    emit(IdentityChange{"signed_out", std::nullopt, false, false, std::string("signed_out"), std::nullopt, std::nullopt});
+    if (cleared) emit(IdentityChange{"signed_out", std::nullopt, false, false, std::string("signed_out"), std::nullopt, std::nullopt});
 }
 }  // namespace krtu::detail
