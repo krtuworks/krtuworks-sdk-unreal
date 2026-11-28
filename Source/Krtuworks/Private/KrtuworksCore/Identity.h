@@ -158,7 +158,9 @@ public:
     static std::optional<std::string> termsIn(const std::string& text);
 
     /// The address to send the player to (RFC 8252: the system browser). A guest playing here is carried
-    /// along (`krtu_guest`). Starting a sign-in bumps the epoch.
+    /// along (`krtu_guest`). Starting a sign-in bumps the epoch. When the guest's proof cannot be made (offline,
+    /// refused) nothing starts: it throws `guest_carry_failed` (`details.cause` has the reason), so the game can try again
+    /// or sign in on purpose with `carryGuest` false.
     std::string beginSignIn(const std::string& redirectUri, bool carryGuest = true);
     /// Finishes a sign-in from the address the browser came back to.
     Player completeSignIn(const std::string& callbackUrl);

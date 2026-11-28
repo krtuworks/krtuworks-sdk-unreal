@@ -64,12 +64,15 @@ Answer Api::player(const std::string& path, const PlayerCall& call)
         owner = current->subject;
     }
     auto answer = attempt(path, call, false, owner);
+    reportAccountEnd(answer, owner);
     if (answer.status == 401)
     {
-        const auto err = wire::errorOf(answer);
-        if (err.code() == "account_merged") identity_.markMerged(owner, err.details().getString("mergedInto"));
-        if (err.code() == "account_deleted") identity_.markDeleted(owner);
-        if (err.code() == "token_expired" || err.code() == "token_revoked" || err.code() == "invalid_token") answer = attempt(path, call, true, owner);
+        const auto code = wire::errorOf(answer).code();
+        if (code == "token_expired" || code == "token_revoked" || code == "invalid_token")
+        {
+            answer = attempt(path, call, true, owner);
+            reportAccountEnd(answer, owner);
+        }
     }
     if (identity_.generation() != generation) throw Error("context_changed", "The player changed while the call ran; its answer was dropped.");
     if ((answer.status >= 300 || answer.status < 200) && !apiAccepted(call, answer.status))
@@ -80,6 +83,14 @@ Answer Api::player(const std::string& path, const PlayerCall& call)
     }
     identity_.noteMergeEnded(owner);
     return answer;
+}
+
+void Api::reportAccountEnd(const Answer& answer, const std::string& owner)
+{
+    if (answer.status != 401) return;
+    const auto err = wire::errorOf(answer);
+    if (err.code() == "account_merged") identity_.markMerged(owner, err.details().getString("mergedInto"));
+    if (err.code() == "account_deleted") identity_.markDeleted(owner);
 }
 
 Answer Api::attempt(const std::string& path, const PlayerCall& call, bool forceRefresh, const std::string& owner)

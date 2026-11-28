@@ -777,10 +777,33 @@ Player Identity::signInAsGuest(const std::optional<std::string>& birthDate, cons
 
 std::string Identity::beginSignIn(const std::string& redirectUri, bool carryGuest)
 {
+    // The epoch this sign-in starts from: a sign-out or another sign-in while the guest's proof is made
+    // moves it, and then this one must not start (it would come after the later decision).
+    const auto seen = meta().epoch;
+    std::optional<std::string> guestProof;
+    const auto playing = player();
+    if (playing && playing->kind == PlayerKind::Guest && carryGuest)
+    {
+        const auto deviceKey = loadDeviceKey();
+        if (deviceKey && deviceKey->known)
+        {
+            try
+            {
+                guestProof = proofWith(*deviceKey, "promote");
+            }
+            catch (const Error& err)
+            {
+                // Going on without the guest would leave its progress behind: the sign-in does not start.
+                throw Error("guest_carry_failed", "The guest could not be carried into the sign-in (offline or refused). Try again, or sign in on purpose with carryGuest false.", 0, std::nullopt,
+                            Json::object({{"cause", err.code()}, {"causeMessage", err.message()}}));
+            }
+        }
+    }
     std::int64_t epoch = 0;
     {
         auto lock = NamedLocks::take(lockName());
         auto current = meta();
+        if (current.epoch != seen) throw Error("context_changed", "The player signed out or another sign-in started meanwhile; this one was not started.");
         ++current.epoch;
         saveMeta(current);
         epoch = current.epoch;
@@ -801,22 +824,7 @@ std::string Identity::beginSignIn(const std::string& redirectUri, bool carryGues
         {"state", state},
         {"nonce", nonce},
     };
-    const auto current = player();
-    if (current && current->kind == PlayerKind::Guest && carryGuest)
-    {
-        const auto deviceKey = loadDeviceKey();
-        if (deviceKey && deviceKey->known)
-        {
-            try
-            {
-                query.emplace_back("krtu_guest", proofWith(*deviceKey, "promote"));
-            }
-            catch (const Error&)
-            {
-                // Offline or refused: the sign-in goes on without the guest.
-            }
-        }
-    }
+    if (guestProof) query.emplace_back("krtu_guest", *guestProof);
     for (const auto& name : secrets_.keys(key("signin:")))
     {
         // A sign-in the player never came back to is of no use after its time.

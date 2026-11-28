@@ -13,7 +13,7 @@ The Krtuworks plugin connects an Unreal Engine game or app (UE 5.3 or later) to 
 4. The build label is the project version (Project Settings > Description > Project Version): give each released build its own.
 5. Sign the player in with the Blueprint nodes (C++ can call the same through the subsystem):
    - `SignInAsGuest` once, after the game's age screen (birth date `YYYY-MM-DD`, 13 or older, with the Krtuworks ID Terms and Privacy Notice). The same device signs in again with no input.
-   - `SignIn` opens Krtuworks ID the platform's way (desktop: system browser and a loopback return; iOS and Android: the system's sign-in session and the app's own scheme `com.krtuworks.<slug>:/callback`). A guest who signs in keeps their progress.
+   - `SignIn` opens Krtuworks ID the platform's way (desktop: system browser and a loopback return; iOS and Android: the system's sign-in session and the app's own scheme `com.krtuworks.<slug>:/callback`). A guest who signs in keeps their progress. If the guest cannot be carried into the sign-in (offline, refused) the sign-in does not start and fails with `guest_carry_failed`: offer a retry.
    - Consoles: `SignInWithCode` shows the player a code to enter at `id.krtuworks.com/link`.
 6. To call the SDK from C++, add `"Krtuworks"` to the game module's dependencies in its `.Build.cs`. Blueprints need nothing more.
 7. For Steam, also add the KrtuworksSteam plugin, in the same version as Krtuworks (it uses the engine's Online Subsystem Steam and the Steamworks SDK 1.57 or later). It registers itself; nothing to call.

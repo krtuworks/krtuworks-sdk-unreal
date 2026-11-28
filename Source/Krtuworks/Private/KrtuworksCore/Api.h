@@ -49,11 +49,13 @@ public:
     /// A player's call, for `call.owner` (or whoever plays now). Every attempt sends only with a token of that
     /// player: when the token in hand is another one's (the player changed while it was fetched, or before the
     /// retry after a 401), nothing is sent (`context_changed`). An expired or revoked token is refreshed once and
-    /// the call made again; a merged account is reported to the identity; an answer that arrives after the
+    /// the call made again; a merged or deleted account is reported to the identity, from the retried answer too; an answer that arrives after the
     /// player changed is dropped too, so it can never land in another player's state.
     Answer player(const std::string& path, const PlayerCall& call);
 
 private:
+    /// A 401 that names a merged or deleted account is told to the identity, for the first answer and the one after the refresh alike.
+    void reportAccountEnd(const Answer& answer, const std::string& owner);
     Answer attempt(const std::string& path, const PlayerCall& call, bool forceRefresh, const std::string& owner);
 
     const Resolved& opts_;

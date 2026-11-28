@@ -63,7 +63,8 @@ public:
     /// currentTerms). On Steam (games only) the Steam account's player.
     Player signInAsGuest(const std::optional<std::string>& birthDate = std::nullopt, const std::optional<std::string>& acceptedTerms = std::nullopt);
     /// Desktop sign-in with Krtuworks ID (RFC 8252): `openBrowser(url)` opens the system browser; the call
-    /// returns when it came back to this app. A guest playing here is carried along unless `carryGuest` is false.
+    /// returns when it came back to this app. A guest playing here is carried along unless `carryGuest` is false;
+    /// if the guest cannot be carried (offline, refused) nothing starts and it throws `guest_carry_failed`.
     Player signInWithBrowser(const std::function<void(const std::string& url)>& openBrowser, const CancelToken& cancel = CancelToken(), bool carryGuest = true);
     /// The scheme a phone app registers so the sign-in page can come back to it (`com.krtuworks.<slug>`).
     std::string appScheme() const;
