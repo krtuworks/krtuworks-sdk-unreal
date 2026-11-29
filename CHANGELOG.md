@@ -4,6 +4,11 @@ All notable changes to the Krtuworks plugin for Unreal Engine. Versions follow s
 
 ## Unreleased
 
+## 1.0.23 - 2026-11-29
+
+### Fixed
+- Two calls to `myBugReports` at once no longer tell the bug-fixed handler the same fix twice, and a handler that calls `myBugReports` again tells nothing more instead of waiting on itself.
+
 ## 1.0.22 - 2026-11-29
 
 ### Fixed

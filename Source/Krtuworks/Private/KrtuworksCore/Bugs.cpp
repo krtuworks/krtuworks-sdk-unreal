@@ -396,6 +396,19 @@ void BugReports::checkFixed()
 
 void BugReports::tellFixed(const std::string& who, const std::vector<BugReportView>& reports)
 {
+    std::lock_guard<std::recursive_mutex> lock(tellMutex_);
+    if (telling_) return;
+    telling_ = true;
+    struct Done
+    {
+        bool& flag;
+        ~Done() { flag = false; }
+    } done{telling_};
+    tellFixedLocked(who, reports);
+}
+
+void BugReports::tellFixedLocked(const std::string& who, const std::vector<BugReportView>& reports)
+{
     std::optional<std::vector<std::string>> told;
     if (const auto kept = getJson(store_, fixedKey(who)); kept && kept->isObject())
     {

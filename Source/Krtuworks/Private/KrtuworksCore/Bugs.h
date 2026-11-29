@@ -68,6 +68,7 @@ private:
     /// wait (false: the flush stops).
     bool afterFailure(const Error& e, const std::string& key, const Json& w, std::int64_t now, BugFlushResult& result);
     void tellFixed(const std::string& who, const std::vector<BugReportView>& reports);
+    void tellFixedLocked(const std::string& who, const std::vector<BugReportView>& reports);
 
     const Resolved& opts_;
     KeyValueStore& store_;
@@ -77,6 +78,10 @@ private:
     /// Tells the game a fix; false when no one listens (the fix then waits for the next look).
     std::function<bool(const BugReportView&)> fixedTold_;
     std::mutex mutex_;
+    /// One look at a time: two looks at once tell a fix once. Recursive, with `telling_`, so a handler that reads
+    /// the reports again from inside the notice skips telling instead of waiting on itself.
+    std::recursive_mutex tellMutex_;
+    bool telling_ = false;
     /// The history is kept with the owner it was made under; a report takes only its own owner's.
     struct NotedEvent
     {
