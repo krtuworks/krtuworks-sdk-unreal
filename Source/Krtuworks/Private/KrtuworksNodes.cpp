@@ -373,7 +373,8 @@ void UKrtuworksSignInAsGuest::Activate()
 		Terms = AcceptedTerms.IsEmpty() ? std::string(krtu::Client::currentTerms) : ToStd(AcceptedTerms);
 	}
 	TWeakObjectPtr<UKrtuworksSignInAsGuest> Self(this);
-	Subsystem->Run<krtu::Player>(
+	Subsystem->RunFor<krtu::Player>(
+		[](const krtu::Player& Player) { return Player.subject; },
 		[Birth, Terms](krtu::Client& C) { return C.signInAsGuest(Birth, Terms); },
 		[Self](const krtu::Player& Player) {
 			if (Self.IsValid())
@@ -410,7 +411,8 @@ void UKrtuworksSignIn::Activate()
 	}
 	const krtu::CancelToken Cancel = CancelToken;
 	TWeakObjectPtr<UKrtuworksSignIn> Self(this);
-	Subsystem->Run<krtu::Player>(
+	Subsystem->RunFor<krtu::Player>(
+		[](const krtu::Player& Player) { return Player.subject; },
 		[Cancel](krtu::Client& C) {
 			if (KrtuworksPlatform::SignsInOnPhone())
 			{
@@ -542,7 +544,8 @@ void UKrtuworksSignInWithCode::Activate()
 	}
 	const krtu::CancelToken Cancel = CancelToken;
 	TWeakObjectPtr<UKrtuworksSignInWithCode> Self(this);
-	Subsystem->Run<krtu::Player>(
+	Subsystem->RunFor<krtu::Player>(
+		[](const krtu::Player& Player) { return Player.subject; },
 		[Name, Cancel, Self](krtu::Client& C) {
 			const krtu::DeviceLink Link = C.startDeviceLink(Name);
 			AsyncTask(ENamedThreads::GameThread, [Self, Shown = KrtuworksConvert::ToDeviceLink(Link)]() {
@@ -582,7 +585,8 @@ void UKrtuworksSignOut::Activate()
 		return;
 	}
 	TWeakObjectPtr<UKrtuworksSignOut> Self(this);
-	Subsystem->Run<bool>(
+	Subsystem->RunFor<bool>(
+		[](const bool&) { return std::string(); },
 		[](krtu::Client& C) {
 			C.signOut();
 			return true;

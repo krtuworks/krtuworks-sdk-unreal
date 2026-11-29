@@ -20,6 +20,7 @@ The Krtuworks plugin connects an Unreal Engine game or app (UE 5.3 or later) to 
 
 ## Rules
 - Never call `krtu::Client` (from `GetClient()`) on the game thread: its calls block on the network. Use `UKrtuworksSubsystem::Run` or `RunErased`, which work on their own thread and answer on the game thread, or the Blueprint nodes.
+- `Run()` hands the answer over only while the player who made the call still plays; otherwise `OnFailure` gets `context_changed`. Sign-in and sign-out go through `RunFor()`, with the subject the answer names (empty for sign-out).
 - Game modules do not need exceptions or RTTI to use the plugin; the plugin's public headers do not throw.
 - Events: `Track(Type, Data)` with a ready-made family (`screen_view`, `economy`, `item`, `performance`, `settings` …) or a type defined on the console. It returns `false` when nothing was kept (the module is off, statistics are switched off, or the player opted out); that is not an error.
 - Stats and achievements: `IncrementStat`, `SetStat`, `UnlockAchievement`. They are kept on the device until the server has them and are never counted twice: do not add your own retry. With Steam, achievements also go to Steam, and ones support took back are cleared there.

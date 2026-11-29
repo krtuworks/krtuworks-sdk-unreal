@@ -133,6 +133,8 @@ public:
     std::optional<Player> player() const;
     /// Bumped whenever the signed-in player changes; an answer made for another one is dropped.
     int generation() const noexcept { return generation_.load(); }
+    /// The player and the generation, read together.
+    PlayerTurn turn() const;
 
     IdentityMeta meta();
     std::vector<std::string> waitingOwners();

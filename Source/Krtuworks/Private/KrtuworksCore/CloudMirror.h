@@ -38,10 +38,10 @@ enum class MirrorStep
 class CloudMirror
 {
 public:
-    /// `conflict`: the game is told a copy waits for the player's choice (once per waiting copy and launch), after
+    /// `conflict`: the game is told a copy waits for the choice of `owner` (once per waiting copy and launch), after
     /// the sync that found it ended. `problem`: a platform failure the game does not see (code, slot), for the
     /// error events.
-    CloudMirror(PlatformCloud& cloud, Files& files, KeyValueStore& store, std::string clientId, std::function<void(const PlatformSaveConflict&)> conflict,
+    CloudMirror(PlatformCloud& cloud, Files& files, KeyValueStore& store, std::string clientId, std::function<void(const std::string& owner, const PlatformSaveConflict&)> conflict,
                 std::function<void(const std::string& code, const std::string& slot)> problem);
 
     static std::string fileName(const std::string& slot);
@@ -68,13 +68,13 @@ private:
     void syncSlot(const std::string& owner, const SlotView& slot, Agreed& agreed, const std::string& sessionId, std::vector<PlatformSaveConflict>& raised);
     void toPlatform(const std::string& owner, const std::string& slot, const std::string& h, const std::optional<PlatformCloudFile>& onPlatform, Agreed& agreed);
     void offer(const std::string& owner, const SlotView& slot, const PlatformCloudFile& onPlatform, const std::string& s, Agreed& agreed, const std::string& sessionId, std::vector<PlatformSaveConflict>& raised);
-    void tell(const std::vector<PlatformSaveConflict>& raised) const;
+    void tell(const std::string& owner, const std::vector<PlatformSaveConflict>& raised) const;
 
     PlatformCloud& cloud_;
     Files& files_;
     KeyValueStore& store_;
     std::string clientId_;
-    std::function<void(const PlatformSaveConflict&)> conflict_;
+    std::function<void(const std::string& owner, const PlatformSaveConflict&)> conflict_;
     std::function<void(const std::string&, const std::string&)> problem_;
     /// Held for a whole sync; the sets below are only touched under it.
     std::mutex mutex_;

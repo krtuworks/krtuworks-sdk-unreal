@@ -206,16 +206,30 @@ public:
 	/**
 	 * Runs `Work` with the client on a thread of its own (the call may wait on the network or on the player in
 	 * a browser, so it never holds one of the engine's task workers), then `OnSuccess` or `OnFailure` on the game
-	 * thread. The Blueprint nodes use it; game C++ code can too.
+	 * thread. The Blueprint nodes use it; game C++ code can too. The answer belongs to whoever plays when Run() is
+	 * called: if another player took over (or the same one left and came back) by the time it reaches the game
+	 * thread, `OnFailure` gets context_changed instead. Work started with nobody playing is handed over as it is.
+	 * Work that changes the player (signing in) goes through RunFor().
 	 */
 	template <class TResult>
 	void Run(TFunction<TResult(krtu::Client&)> Work, TFunction<void(const TResult&)> OnSuccess, TFunction<void(const FKrtuworksError&)> OnFailure);
+
+	/**
+	 * Run() for work whose answer names its own player (signing in, signing out): `OwnerOf` reads that player's
+	 * subject out of the answer, empty for an answer that is no player's. It is handed over only while that player
+	 * plays in the turn they had when the work ended; otherwise `OnFailure` gets context_changed.
+	 */
+	template <class TResult>
+	void RunFor(TFunction<std::string(const TResult&)> OwnerOf, TFunction<TResult(krtu::Client&)> Work, TFunction<void(const TResult&)> OnSuccess, TFunction<void(const FKrtuworksError&)> OnFailure);
 
 	/**
 	 * Run() without its result type: `Work` on a thread of its own, then `OnDone` or `OnFailure` on the game
 	 * thread. The failure is caught here, inside the plugin, so a game module that calls Run() needs no exceptions.
 	 */
 	void RunErased(TFunction<void(krtu::Client&)> Work, TFunction<void()> OnDone, TFunction<void(const FKrtuworksError&)> OnFailure);
+
+	/** RunFor() without its result type: `OwnerOf` runs on the work's thread once `Work` is done. */
+	void RunNamed(TFunction<void(krtu::Client&)> Work, TFunction<std::string()> OwnerOf, TFunction<void()> OnDone, TFunction<void(const FKrtuworksError&)> OnFailure);
 
 	/**
 	 * Set by the Steam plugin (KrtuworksSteam) when it loads; asked when the game instance starts, by which time
@@ -298,4 +312,12 @@ void UKrtuworksSubsystem::Run(TFunction<TResult(krtu::Client&)> Work, TFunction<
 {
 	const TSharedRef<TOptional<TResult>, ESPMode::ThreadSafe> Result = MakeShared<TOptional<TResult>, ESPMode::ThreadSafe>();
 	RunErased([Work = MoveTemp(Work), Result](krtu::Client& C) { Result->Emplace(Work(C)); }, [Result, OnSuccess = MoveTemp(OnSuccess)]() { OnSuccess(Result->GetValue()); }, MoveTemp(OnFailure));
+}
+
+template <class TResult>
+void UKrtuworksSubsystem::RunFor(TFunction<std::string(const TResult&)> OwnerOf, TFunction<TResult(krtu::Client&)> Work, TFunction<void(const TResult&)> OnSuccess, TFunction<void(const FKrtuworksError&)> OnFailure)
+{
+	const TSharedRef<TOptional<TResult>, ESPMode::ThreadSafe> Result = MakeShared<TOptional<TResult>, ESPMode::ThreadSafe>();
+	RunNamed([Work = MoveTemp(Work), Result](krtu::Client& C) { Result->Emplace(Work(C)); }, [Result, OwnerOf = MoveTemp(OwnerOf)]() { return OwnerOf(Result->GetValue()); },
+		[Result, OnSuccess = MoveTemp(OnSuccess)]() { OnSuccess(Result->GetValue()); }, MoveTemp(OnFailure));
 }

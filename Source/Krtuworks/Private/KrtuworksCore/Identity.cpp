@@ -274,6 +274,15 @@ std::optional<Player> Identity::player() const
     return playerOf(*tokens_);
 }
 
+PlayerTurn Identity::turn() const
+{
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    PlayerTurn turn;
+    if (tokens_) turn.subject = tokens_->subject;
+    turn.generation = generation_.load();
+    return turn;
+}
+
 void Identity::emit(const IdentityChange& change)
 {
     std::vector<Listener> listeners;

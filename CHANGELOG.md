@@ -4,6 +4,21 @@ All notable changes to the Krtuworks plugin for Unreal Engine. Versions follow s
 
 ## Unreleased
 
+## 1.0.24 - 2026-11-29
+
+### Added
+- `Client::setBugFixedReceiver`: like `setBugFixedHandler`, for a game that hands the fix on; it returns whether the fix reached the player, and a fix that did not is told on the next look.
+- `Client::playerTurn`: who plays and in which turn (a player who left and came back is a new turn). Inside the link reminder, bug fixed, platform link and platform save conflict handlers, `callMoment().subject` names the player the notice is about.
+- `UKrtuworksSubsystem::RunFor`: `Run()` for work whose answer names its own player (signing in, signing out).
+
+### Changed
+- Game C++ code that changes the player inside `Run()` (signs out, or signs in as another account while someone plays) now gets `context_changed` on the game thread, though the change itself happened: the answer no longer belongs to the player who made the call. Make such calls through `RunFor()`, which checks the player the answer names. Calls made with nobody playing, and a guest signing in to their own account, are not affected.
+
+### Fixed
+- An answer that reaches the game thread after the player changed is no longer handed to the game: the call ends with `context_changed`. The answer belongs to whoever played when the call was made, in that turn: another player taking over, signing out, or the same player leaving and coming back in between all drop it. This covers every async Blueprint node and `Run()` (sign-in, sign-out and the ready-made screens check the player their answer names), and the link reminder, platform link and Steam Cloud save notices are dropped the same way when the player they were decided for no longer plays.
+- A call made through an async Blueprint node or `Run()` is made for the player who was playing when the game called. If that player's turn ended before the work started, nothing is made and the call ends with `context_changed`. If another player signs in while the work runs, the work stays the first player's: a `SaveFile` or `ReportBug` is kept for the first player and sent when they are back, and nothing goes with the next player's token.
+- `OnBugFixed` counts a fix as told only once it reached the game thread with its player still playing and something bound to it; otherwise the fix is told on the next look.
+
 ## 1.0.23 - 2026-11-29
 
 ### Fixed

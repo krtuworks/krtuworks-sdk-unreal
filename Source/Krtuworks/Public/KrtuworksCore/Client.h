@@ -45,6 +45,10 @@ public:
     CallMoment callMoment() const;
     /// Runs `call` (this thread's calls on this client) as of `moment`.
     void atMoment(const CallMoment& moment, const std::function<void()>& call);
+    /// Who plays now and in which turn: a layer that hands an answer to another thread keeps the turn and hands
+    /// the answer over only while it lasts. Inside the link reminder, bug fixed, platform link and platform save
+    /// conflict handlers, callMoment().subject names the player the notice is about.
+    PlayerTurn playerTurn() const;
     const std::string& environment() const;
     /// GAME, MOBILE_APP, WEB_APP or DESKTOP_APP, from krtuworks-config.json.
     const std::string& appType() const;
@@ -126,6 +130,9 @@ public:
     /// Called for each of the player's reports fixed since the app last looked (at a player's arrival, and on
     /// myBugReports): the game may tell the player "fixed in <fixedIn>". It must not wait for the SDK.
     void setBugFixedHandler(std::function<void(const BugReportView&)> handler);
+    /// setBugFixedHandler for a game that hands the fix on (to another thread): `receiver` returns whether the fix
+    /// reached the player; false keeps it to tell on the next look. Replaces the handler.
+    void setBugFixedReceiver(std::function<bool(const BugReportView&)> receiver);
 
     // ── Other players ────────────────────────────────────────────────────
 

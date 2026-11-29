@@ -22,7 +22,7 @@ class BugReports
 {
 public:
     BugReports(const Resolved& opts, KeyValueStore& store, Api& api, std::function<std::string()> owner, std::function<std::optional<std::string>()> subject,
-               std::function<bool(const BugReportView&)> fixedTold);
+               std::function<bool(const std::string& who, const BugReportView&)> fixedTold);
 
     /// The fixed categories: the same menu in every app.
     static const std::vector<std::string>& categories();
@@ -76,7 +76,7 @@ private:
     std::function<std::string()> owner_;
     std::function<std::optional<std::string>()> subject_;
     /// Tells the game a fix; false when no one listens (the fix then waits for the next look).
-    std::function<bool(const BugReportView&)> fixedTold_;
+    std::function<bool(const std::string& who, const BugReportView&)> fixedTold_;
     std::mutex mutex_;
     /// One look at a time: two looks at once tell a fix once. Recursive, with `telling_`, so a handler that reads
     /// the reports again from inside the notice skips telling instead of waiting on itself.

@@ -56,6 +56,14 @@ struct KRTU_API CallMoment
     std::int64_t monotonicMs = 0;
 };
 
+/// Who plays and which turn of playing this is: `generation` grows each time the player changes, so a player who
+/// left and came back is a new turn. An answer made in one turn is handed over only in the same turn.
+struct KRTU_API PlayerTurn
+{
+    std::optional<std::string> subject;
+    int generation = 0;
+};
+
 /// What the session tells about the device; only the known fields are sent.
 struct KRTU_API DeviceInfo
 {

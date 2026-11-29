@@ -57,6 +57,12 @@ Answer Api::player(const std::string& path, const PlayerCall& call)
     {
         owner = *call.owner;
     }
+    else if (const auto* moment = boundMoment())
+    {
+        // A call made as of a moment (Client::atMoment) is that moment's player's, whoever plays by now.
+        if (!moment->subject) throw Error("signed_out", "No player was signed in when the call was made.").asAuthLayer();
+        owner = *moment->subject;
+    }
     else
     {
         const auto current = identity_.player();

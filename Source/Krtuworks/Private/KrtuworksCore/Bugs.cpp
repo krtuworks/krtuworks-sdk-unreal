@@ -69,7 +69,7 @@ bool bugsScreenshotRefused(const Error& e)
 }  // namespace
 
 BugReports::BugReports(const Resolved& opts, KeyValueStore& store, Api& api, std::function<std::string()> owner, std::function<std::optional<std::string>()> subject,
-                       std::function<bool(const BugReportView&)> fixedTold)
+                       std::function<bool(const std::string& who, const BugReportView&)> fixedTold)
     : opts_(opts), store_(store), api_(api), owner_(std::move(owner)), subject_(std::move(subject)), fixedTold_(std::move(fixedTold))
 {
 }
@@ -424,7 +424,7 @@ void BugReports::tellFixedLocked(const std::string& who, const std::vector<BugRe
     {
         // A fix counts as told only when the game listens; otherwise it waits for the next look.
         bool heard = false;
-        quietly([this, &report, &heard] { heard = fixedTold_ && fixedTold_(report); });
+        quietly([this, &who, &report, &heard] { heard = fixedTold_ && fixedTold_(who, report); });
         if (!heard) untold.insert(report.id);
     }
     auto ids = Json::array();

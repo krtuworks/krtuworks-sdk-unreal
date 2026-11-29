@@ -23,7 +23,7 @@ bool cloudPlatformNewer(const std::optional<PlatformCloudFile>& onPlatform, cons
 }
 }  // namespace
 
-CloudMirror::CloudMirror(PlatformCloud& cloud, Files& files, KeyValueStore& store, std::string clientId, std::function<void(const PlatformSaveConflict&)> conflict,
+CloudMirror::CloudMirror(PlatformCloud& cloud, Files& files, KeyValueStore& store, std::string clientId, std::function<void(const std::string& owner, const PlatformSaveConflict&)> conflict,
                          std::function<void(const std::string&, const std::string&)> problem)
     : cloud_(cloud), files_(files), store_(store), clientId_(std::move(clientId)), conflict_(std::move(conflict)), problem_(std::move(problem))
 {
@@ -70,9 +70,9 @@ void CloudMirror::saveAgreed(const std::string& key, const Agreed& agreed)
     putJson(store_, key, kept);
 }
 
-void CloudMirror::tell(const std::vector<PlatformSaveConflict>& raised) const
+void CloudMirror::tell(const std::string& owner, const std::vector<PlatformSaveConflict>& raised) const
 {
-    for (const auto& conflict : raised) conflict_(conflict);
+    for (const auto& conflict : raised) conflict_(owner, conflict);
 }
 
 void CloudMirror::sync(const std::string& owner, const std::string& account, const std::string& sessionId, const std::optional<std::string>& slot)
@@ -83,7 +83,7 @@ void CloudMirror::sync(const std::string& owner, const std::string& account, con
         syncOnce(owner, account, sessionId, slot, raised);
     }
     // After the sync ended: a game that answers the conflict at once (resolveFile) must not wait on this sync's lock.
-    tell(raised);
+    tell(owner, raised);
 }
 
 void CloudMirror::syncOnce(const std::string& owner, const std::string& account, const std::string& sessionId, const std::optional<std::string>& only, std::vector<PlatformSaveConflict>& raised)
@@ -209,6 +209,6 @@ void CloudMirror::afterChoice(const std::string& owner, const std::string& accou
         leftAlone_.erase(slot);
         syncOnce(owner, account, sessionId, slot, raised);
     }
-    tell(raised);
+    tell(owner, raised);
 }
 }  // namespace krtu::detail

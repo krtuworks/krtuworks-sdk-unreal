@@ -72,7 +72,7 @@ struct Client::Impl
               [this](const Json& data) { track("progression", data, std::nullopt, std::nullopt); }),
           bugs(
               options, *store, api, [this] { return subject().value_or(anonOwner); }, [this] { return subject(); },
-              [this](const BugReportView& report) { return bugFixedTold(report); }),
+              [this](const std::string& who, const BugReportView& report) { return bugFixedTold(who, report); }),
           statMirror(makeStatMirror()),
           cloudMirror(makeCloudMirror()),
           presence(
@@ -124,7 +124,7 @@ struct Client::Impl
         PlatformCloud* cloud = services != nullptr ? services->cloud() : nullptr;
         if (cloud == nullptr) return nullptr;
         return std::make_unique<CloudMirror>(
-            *cloud, files, *store, options.clientId, [this](const PlatformSaveConflict& conflict) { platformSaveConflictTold(conflict); },
+            *cloud, files, *store, options.clientId, [this](const std::string& owner, const PlatformSaveConflict& conflict) { platformSaveConflictTold(owner, conflict); },
             [this](const std::string& code, const std::string& slot) { error(options.platform + " cloud: " + code + " (" + slot + ")", "other", "sdk." + code, true); });
     }
 
@@ -165,6 +165,19 @@ struct Client::Impl
         const auto current = identity.player();
         if (!current) return std::nullopt;
         return current->subject;
+    }
+
+    /// Runs a notice handler as a call of `about` (callMoment().subject inside it): a layer that hands the notice
+    /// to another thread checks the player it was decided for, not whoever plays by the time it looks.
+    template <class Tell>
+    auto tellAbout(const std::string& about, Tell&& tell) const
+    {
+        CallMoment moment;
+        moment.subject = about;
+        moment.createdAt = detail::isoNow();
+        moment.monotonicMs = clock.monotonicMs();
+        const detail::MomentScope scope(moment);
+        return tell();
     }
 
     std::int64_t uptimeMs() const
@@ -292,7 +305,7 @@ struct Client::Impl
                 std::lock_guard<std::mutex> lock(handlersMutex);
                 handler = platformLinkNotice;
             }
-            if (handler) handler(link);
+            if (handler) tellAbout(session->owner, [&handler, &link] { handler(link); });
             return;
         }
         if (link.state != "ACTIVE" || platformSynced.exchange(true)) return;
@@ -327,14 +340,14 @@ struct Client::Impl
         quietly([&] { cloudMirror->afterChoice(context->first, context->second.platformLink->platformAccountId, context->second.id, slot); });
     }
 
-    void platformSaveConflictTold(const PlatformSaveConflict& conflict)
+    void platformSaveConflictTold(const std::string& owner, const PlatformSaveConflict& conflict)
     {
         std::function<void(const PlatformSaveConflict&)> handler;
         {
             std::lock_guard<std::mutex> lock(handlersMutex);
             handler = platformSaveConflict;
         }
-        if (handler) quietly([&handler, &conflict] { handler(conflict); });
+        if (handler) quietly([this, &owner, &handler, &conflict] { tellAbout(owner, [&handler, &conflict] { handler(conflict); }); });
     }
 
     void settleMerges(const std::string& current)
@@ -468,16 +481,14 @@ struct Client::Impl
         apply(answer.body().getBool("optedOut") == std::optional<bool>(true), true);
     }
 
-    bool bugFixedTold(const BugReportView& report)
+    bool bugFixedTold(const std::string& who, const BugReportView& report)
     {
-        std::function<void(const BugReportView&)> handler;
+        std::function<bool(const BugReportView&)> handler;
         {
             std::lock_guard<std::mutex> lock(handlersMutex);
             handler = bugFixed;
         }
-        if (!handler) return false;
-        handler(report);
-        return true;
+        return handler && tellAbout(who, [&handler, &report] { return handler(report); });
     }
 
     // ── Progress ─────────────────────────────────────────────────────────
@@ -742,7 +753,7 @@ struct Client::Impl
         const bool show = due && (!shownAt || now - *shownAt >= quietMs);
         if (show) state["shownAt"] = now;
         putJson(*store, key, state);
-        if (show) quietly([&handler, &reason] { handler(reason); });
+        if (show) quietly([this, &current, &handler, &reason] { tellAbout(current->subject, [&handler, &reason] { handler(reason); }); });
     }
 
     // ── A guest's own account ────────────────────────────────────────────
@@ -888,7 +899,7 @@ struct Client::Impl
     std::function<void(const IdentityChange&)> identityChanged;
     std::function<void(const MergeSettlement&)> mergeSettled;
     std::function<void(const std::string&)> linkReminder;
-    std::function<void(const BugReportView&)> bugFixed;
+    std::function<bool(const BugReportView&)> bugFixed;
     std::function<void(const PlatformLink&)> platformLinkNotice;
     std::function<void(const PlatformSaveConflict&)> platformSaveConflict;
 
@@ -947,6 +958,11 @@ void Client::atMoment(const CallMoment& moment, const std::function<void()>& cal
 {
     const detail::MomentScope scope(moment);
     call();
+}
+
+PlayerTurn Client::playerTurn() const
+{
+    return impl_->identity.turn();
 }
 
 const std::string& Client::environment() const
@@ -1146,8 +1162,19 @@ std::vector<BugReportView> Client::myBugReports()
 
 void Client::setBugFixedHandler(std::function<void(const BugReportView&)> handler)
 {
+    std::function<bool(const BugReportView&)> told;
+    if (handler)
+        told = [handler = std::move(handler)](const BugReportView& report) {
+            handler(report);
+            return true;
+        };
+    setBugFixedReceiver(std::move(told));
+}
+
+void Client::setBugFixedReceiver(std::function<bool(const BugReportView&)> receiver)
+{
     std::lock_guard<std::mutex> lock(impl_->handlersMutex);
-    impl_->bugFixed = std::move(handler);
+    impl_->bugFixed = std::move(receiver);
 }
 
 const std::vector<std::string>& Client::avatarReportReasons()
