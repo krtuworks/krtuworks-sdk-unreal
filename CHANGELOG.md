@@ -4,6 +4,12 @@ All notable changes to the Krtuworks plugin for Unreal Engine. Versions follow s
 
 ## Unreleased
 
+## 1.0.22 - 2026-11-29
+
+### Fixed
+- A `myBugReports` whose device record was read while the player changed no longer tells the bug-fixed handler the first player's fix while the next one plays, and no longer counts it as told: the first player hears it when they are back. The call itself ends with `context_changed`.
+- The statistics choice is saved on the device in order: a save started by an earlier read can no longer land after the player's newer choice from `setTelemetryOptOut` (with a store that may finish writes out of order).
+
 ## 1.0.21 - 2026-11-28
 
 ### Fixed

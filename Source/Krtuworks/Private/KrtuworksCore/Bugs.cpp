@@ -384,6 +384,7 @@ std::vector<BugReportView> BugReports::mine()
     for (const auto& item : answer.body()["reports"].items())
         if (item.isObject()) reports.push_back(BugReportView::fromJson(item));
     if (player) tellFixed(*player, reports);
+    if (subject_() != player) throw Error("context_changed", "The player changed while the reports were read; they were dropped.");
     return reports;
 }
 
@@ -402,6 +403,8 @@ void BugReports::tellFixed(const std::string& who, const std::vector<BugReportVi
         for (const auto& id : (*kept)["told"].items())
             if (id.isString()) told->push_back(id.asString());
     }
+    // Another player came in while the record was read: the fixes are theirs to hear when they are back.
+    if (subject_() != std::optional<std::string>(who)) return;
     const auto result = newlyFixed(reports, told);
     std::set<std::string> untold;
     for (const auto& report : result.fixed)

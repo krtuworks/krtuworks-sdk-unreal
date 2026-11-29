@@ -453,19 +453,19 @@ struct Client::Impl
             turn = ++optOutTurn;
         }
         // Another player came in, the choice was set, or a newer read started while this one waited: it is not theirs.
-        const auto apply = [&](bool value) {
+        // The save is made under the same lock as the check, so a later choice's save is never overtaken by it.
+        const auto apply = [&](bool value, bool save) {
             std::lock_guard<std::mutex> lock(optOutMutex);
             if (optOutTurn != turn || optOutKey() != key) return false;
             optedOut.store(value);
+            if (save) store->set(key, value ? "true" : "false");
             return true;
         };
         // A player with nothing kept on this device is on until the server says otherwise.
-        if (!apply(store->get(key) == std::optional<std::string>("true"))) return;
+        if (!apply(store->get(key) == std::optional<std::string>("true"), false)) return;
         if (!identity.player()) return;
         const auto answer = api.player("/v1/me/telemetry-opt-out", PlayerCall());
-        const bool value = answer.body().getBool("optedOut") == std::optional<bool>(true);
-        if (!apply(value)) return;
-        store->set(key, value ? "true" : "false");
+        apply(answer.body().getBool("optedOut") == std::optional<bool>(true), true);
     }
 
     bool bugFixedTold(const BugReportView& report)
@@ -1190,8 +1190,8 @@ void Client::setTelemetryOptOut(bool optOut)
         ++impl_->optOutTurn;
         // The choice is the player's who made it: one who signed in meanwhile keeps their own.
         if (impl_->optOutKey() == key) impl_->optedOut.store(optOut);
+        impl_->store->set(key, optOut ? "true" : "false");
     }
-    impl_->store->set(key, optOut ? "true" : "false");
 }
 
 void Client::incrementStat(const std::string& key, double by)
