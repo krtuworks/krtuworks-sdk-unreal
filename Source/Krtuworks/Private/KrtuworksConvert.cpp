@@ -211,6 +211,32 @@ namespace KrtuworksConvert
 		return Out;
 	}
 
+	FKrtuworksCrashIssue ToCrashIssue(const krtu::CrashIssueView& Issue)
+	{
+		FKrtuworksCrashIssue Out;
+		Out.Id = ToFString(Issue.id);
+		Out.Title = ToFString(Issue.title);
+		Out.Status = ToFString(Issue.status);
+		Out.FixedIn = ToFString(Issue.fixedIn.value_or(""));
+		Out.LastReportedAt = ToFString(Issue.lastReportedAt);
+		return Out;
+	}
+
+	FKrtuworksCrashedLastTime ToCrashedLastTime(const std::optional<krtu::CrashedLastTime>& Last)
+	{
+		FKrtuworksCrashedLastTime Out;
+		if (!Last)
+		{
+			return Out;
+		}
+		Out.bHappened = true;
+		Out.At = ToFString(Last->at);
+		Out.Build = ToFString(Last->build);
+		Out.ReportId = ToFString(Last->reportId.value_or(""));
+		Out.bCrashLoop = Last->crashLoop;
+		return Out;
+	}
+
 	FKrtuworksValidationReport ToValidationReport(const krtu::ValidationReport& Report)
 	{
 		FKrtuworksValidationReport Out;

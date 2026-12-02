@@ -56,7 +56,9 @@ enum class UiScreenKind
     /// The browser is open on the sign-in page; the player comes back here.
     Waiting,
     /// A console's or TV's sign-in: a code and an address (and a QR of the complete address).
-    Device
+    Device,
+    /// "What happened?" after a crash: a free-text box the player sends as a CRASH bug report.
+    Crash
 };
 
 /// Why the age screen is shown again.
@@ -99,6 +101,9 @@ struct KRTU_API UiScreen
     std::vector<std::vector<bool>> qr;
     std::int64_t expiresAtMs = 0;
     bool expired = false;
+    // Crash: why the form is shown again (a sentence; empty the first time) and what the player had written.
+    std::string crashProblem;
+    std::string crashText;
 };
 
 enum class UiAnswerKind
@@ -118,6 +123,8 @@ enum class UiAnswerKind
     Cancel,
     /// Device: ask for a new code.
     NewCode,
+    /// Crash: send `text`.
+    Send,
     /// The host could not show the screen or it was dismissed; nobody answered.
     Closed
 };
@@ -130,11 +137,20 @@ struct KRTU_API UiAnswer
     int day = 0;
     bool accepted = false;
     int card = 0;
+    /// Crash: what the player wrote (not yet trimmed or cut).
+    std::string text;
 };
 
 enum class UiReminderAnswer
 {
     Link,
+    Later
+};
+
+enum class UiCrashAnswer
+{
+    /// Open the form.
+    Tell,
     Later
 };
 
@@ -155,6 +171,14 @@ public:
     /// The "link a Krtuworks ID" prompt in a corner of the screen; it never stops the game. Blocks until the
     /// player answers it or it times out (Later).
     virtual UiReminderAnswer remind() = 0;
+    /// Whether this host can ask the "What happened?" question after a crash. A host written before the question
+    /// existed says no and is never asked.
+    virtual bool asksAfterCrash() const { return false; }
+    /// The "The game closed unexpectedly" prompt in a corner of the screen; it never stops the game. Blocks until the
+    /// player answers it or it times out (Later). Only called when asksAfterCrash() is true.
+    virtual UiCrashAnswer askCrash() { return UiCrashAnswer::Later; }
+    /// A short line that fades by itself ("Sent. Thanks."); takes no answer.
+    virtual void notice(const std::string& text) { (void)text; }
 };
 
 /// How the player signs in with Krtuworks ID, chosen by the engine layer from the platform.
@@ -180,6 +204,8 @@ struct KRTU_API UiOptions
     bool guests = true;
     /// Shows the "link a Krtuworks ID" prompt when remind() is called.
     bool linkReminder = true;
+    /// Asks "What happened?" once after a crash (askAfterCrash()); a host that does not draw it never asks.
+    bool askAfterCrash = true;
     /// Shows the conflict screen for a copy the platform's cloud (Steam Cloud) holds, see resolvePlatformSaveConflict().
     bool platformSaveConflicts = true;
     UiSignInMode signInMode = UiSignInMode::Browser;
@@ -215,6 +241,17 @@ enum class UiOfflineReason
     Underage,
     /// No connection, a refusal, a gate, or the player chose to keep playing.
     Unavailable
+};
+
+/// How askAfterCrash() ended.
+enum class UiCrashOutcome
+{
+    /// Nothing was asked: no crash in front of this player, a crash loop, bug reports off, asked about it before, or the host does not draw it.
+    Skipped,
+    /// The player answered Not now or Cancel, closed the form, or another player signed in meanwhile.
+    Cancelled,
+    /// The answer went as a CRASH bug report.
+    Sent
 };
 
 struct KRTU_API UiResult
@@ -289,6 +326,12 @@ public:
     /// Shows the "link a Krtuworks ID" prompt; Link starts the sign-in. One at a time; nothing for an account.
     void remind();
 
+    /// After a launch that ended in front of its player: asks in a corner what they were doing and sends the answer
+    /// as a CRASH bug report, which the crash's issue lists. Once per crash (the UI memory); not in a crash loop,
+    /// not for another player than the one who was playing, not while bug reports are off. Blocks until answered:
+    /// not for a game's main thread. The form comes back with the waiting sentence while 20 reports wait on the device.
+    UiCrashOutcome askAfterCrash();
+
     /// The game's sentence for `key`, else the English one, with `{name}` filled from `vars`.
     std::string t(const std::string& key, const std::map<std::string, std::string>& vars = {}) const;
     /// A platform's display name (`STEAM` is Steam); the code itself when it has none.
@@ -325,5 +368,6 @@ private:
     /// One screen flow at a time; a flow that starts another (the reminder's Link, the age screen's sign-in) holds it already.
     std::recursive_mutex flow_;
     std::atomic<bool> reminding_{false};
+    std::atomic<bool> askingCrash_{false};
 };
 }  // namespace krtu

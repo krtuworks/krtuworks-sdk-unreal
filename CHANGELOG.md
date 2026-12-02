@@ -4,6 +4,23 @@ All notable changes to the Krtuworks plugin for Unreal Engine. Versions follow s
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-02
+
+### Added
+- Crash reports (the `crashReports` module). `Client::reportCrash` (C++), `ReportCrash` on the subsystem and the `Call` node's `reportCrash {type, message}` report a crash the game caught; the crash itself (type, message, frames, device, memory, build, session) always goes, the level, the place, the last events and log lines only while the player's statistics are on. A report waits on the device and is sent when it can be, like a bug report.
+- Fatal crashes: the plugin gives Unreal's crash reporter the session, build, platform and statistics choice of every launch (`FGenericCrashContext::SetGameData`), and Project Settings > Plugins > Krtuworks SDK > Crash Reporter Url (from the console's crash settings page) is written to `DataRouterUrl` under `[CrashReportClient]` in `Config/DefaultEngine.ini` by the editor. "Include Crash Reporter" must be on in Packaging settings.
+- Ensures are reported with their stack (`OnHandleSystemEnsure`); errors logged at Error or Fatal verbosity go to the report's log lines; hangs of the game thread while the game is in front are reported once a minute (the studio's threshold, 5 seconds by default); a low-memory warning marks the launch with its time. `bCaptureCrashes` (default on) in Project Settings turns this engine side off.
+- A report carries a picture of the screen and the last 15 seconds as small frames while the player's statistics and the studio's crash media are on (`Client::addCrashFrame`, `Client::crashSetup`). `Client::crashContext()` reads whose a crash is where it happens (player, session, statistics choice, level); a report given it in `CrashInput::context` stays that player's even when it is made after another player signed in. The plugin's own ensure, hang and error-line capture uses it. `Client::setPlayerChangingHandler` is called right before another player takes over; the plugin clears the crash reporter's session and statistics choice there, so a hard crash during a switch is never filed under the earlier player. A sign-in or sign-out on another thread waits until the game thread has done that, however long it is busy. A frame older than 15 seconds (after time in the background) is left out, and so is a picture drawn while another player signed in.
+- `Client::crashedLastTime` and `GetCrashedLastTime`: how the last launch ended when it ended without closing in front of the player; reported as out of memory only when the device reported low memory in the minute before the launch's last beat, and `bCrashLoop` when two launches in a row ended so within their first 30 seconds.
+- `Client::myCrashes`, `Client::setCrashFixedHandler` / `setCrashFixedReceiver`, the `OnCrashFixed` event and the `Call` node's `myCrashes`: the player's crash issues and the build a fix shipped in, told once.
+- The validator sends a test crash (`crash_report`).
+- After a launch that ended in front of its player, the ready-made screens ask "What happened?" once: a corner prompt, then a form whose answer goes as a `CRASH` bug report (`UiController::askAfterCrash`; `EnsurePlayer` starts it without waiting). Not asked in a crash loop, for another player's crash, or with bug reports off; `bAskAfterCrash` (Project Settings, default on) and `UiOptions::askAfterCrash` turn it off. `CrashedLastTime::subject` and `sessionId` name the player and the session of that launch; the answer names the session (`BugReportInput::crashSessionId`), so the crash's issue lists it. A custom `UiHost` stays as it was: `asksAfterCrash()` says no until it draws the question.
+
+### Changed
+- A new guest accepts the current terms `TERMS:v1 PRIVACY:v2` (the Privacy Notice's version 2). A new guest of an earlier SDK version is refused with `terms_required`, which names them; a device that already played is not asked again.
+- The validator's `sentry` check is now `crash_report`.
+- `Client::flush` also sends crash reports (`SendResult::crashes`), and `Client::waiting` counts them (`crashReports`).
+
 ## 1.0.24 - 2026-11-29
 
 ### Added

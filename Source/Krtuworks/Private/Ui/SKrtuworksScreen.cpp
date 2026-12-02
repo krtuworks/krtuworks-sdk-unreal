@@ -16,6 +16,7 @@
 #include "Widgets/Text/STextBlock.h"
 
 using KrtuworksConvert::ToFString;
+using KrtuworksConvert::ToStd;
 
 namespace
 {
@@ -292,6 +293,42 @@ void SKrtuworksScreen::Build()
 		Add(Button(Say("waiting.reopen"), true, krtu::UiAnswerKind::Reopen, &InitialFocus), 8.0f);
 		Add(Button(Say("waiting.cancel"), true, krtu::UiAnswerKind::Cancel));
 		BackAnswer = krtu::UiAnswerKind::Cancel;
+		break;
+	}
+	case krtu::UiScreenKind::Crash:
+	{
+		Add(Title(Say("crash.title")), 12.0f);
+		if (!Screen.crashProblem.empty())
+		{
+			Add(Problem(ToFString(Screen.crashProblem)), 12.0f);
+		}
+		const bool bPad = Look->bControllerHints;
+		const TSharedRef<SKrtuworksNote> Note = SNew(SKrtuworksNote)
+													.Theme(Theme)
+													.Pad(bPad)
+													.MaxCharacters(4000)
+													.Initial(ToFString(Screen.crashText))
+													.Hint(bPad ? Say("crash.type", {{"button", krtu::textFor(Look->Texts, "hint.selectButton")}}) : Say("crash.placeholder"));
+		Add(Note, 10.0f);
+		Add(KrtuworksParts::Text(Theme, Say("crash.note"), 12, Theme.Muted), 14.0f);
+		const TSharedRef<SKrtuworksButton> SendButton = SNew(SKrtuworksButton)
+															.Theme(Theme)
+															.Label(Say("crash.send"))
+															.IsEnabled_Lambda([Note]() { return Note->HasText(); })
+															.OnPressed(FKrtuworksPress::CreateLambda([this, Note]() {
+																if (Note->HasText())
+																{
+																	krtu::UiAnswer Given = MakeAnswer(krtu::UiAnswerKind::Send);
+																	Given.text = ToStd(Note->GetValue());
+																	Answer(Given);
+																}
+															}));
+		const TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox);
+		Buttons->AddSlot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))[Button(Say("crash.cancel"), true, krtu::UiAnswerKind::Continue)];
+		Buttons->AddSlot().FillWidth(1.0f).Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))[SendButton];
+		Add(Buttons);
+		InitialFocus = Note->GetFocusTarget();
+		BackAnswer = krtu::UiAnswerKind::Continue;
 		break;
 	}
 	case krtu::UiScreenKind::Device:

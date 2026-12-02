@@ -35,9 +35,9 @@ const std::vector<std::pair<std::string, std::string>> titles = {
     {"cloud_save", "Wrote a save and read it back"},
     {"progress", "Sent a progress operation"},
     {"bug_report", "Sent a test bug report"},
-    {"sentry", "A test error reached Sentry"},
+    {"crash_report", "Sent a test crash report"},
 };
-const std::vector<std::string> runKeys = {"sign_in", "session", "events", "remote_config", "cloud_save", "progress", "bug_report"};
+const std::vector<std::string> runKeys = {"sign_in", "session", "events", "remote_config", "cloud_save", "progress", "bug_report", "crash_report"};
 
 bool among(const std::vector<std::string>& list, const std::string& value)
 {
@@ -112,6 +112,9 @@ Sent sendAll(Client& krtu)
         const auto r = krtu.flush();
         out.total.progress.applied += r.progress.applied;
         out.total.progress.stoppedBy = r.progress.stoppedBy;
+        out.total.crashes.sent += r.crashes.sent;
+        out.total.crashes.dropped.insert(out.total.crashes.dropped.end(), r.crashes.dropped.begin(), r.crashes.dropped.end());
+        out.total.crashes.stoppedBy = r.crashes.stoppedBy;
         out.total.bugs.sent += r.bugs.sent;
         out.total.bugs.dropped.insert(out.total.bugs.dropped.end(), r.bugs.dropped.begin(), r.bugs.dropped.end());
         out.total.bugs.stoppedBy = r.bugs.stoppedBy;
@@ -119,8 +122,8 @@ Sent sendAll(Client& krtu)
         out.total.events.rejected.insert(out.total.events.rejected.end(), r.events.rejected.begin(), r.events.rejected.end());
         out.total.events.stoppedBy = r.events.stoppedBy;
         out.left = krtu.waiting();
-        if (out.left.events == 0 && out.left.progress == 0 && out.left.bugReports == 0) break;
-        if (r.progress.stoppedBy || r.bugs.stoppedBy || r.events.stoppedBy) break;
+        if (out.left.events == 0 && out.left.progress == 0 && out.left.bugReports == 0 && out.left.crashReports == 0) break;
+        if (r.progress.stoppedBy || r.crashes.stoppedBy || r.bugs.stoppedBy || r.events.stoppedBy) break;
     }
     return out;
 }
@@ -216,7 +219,6 @@ ValidationReport validate(const Options& options, const ValidateOptions& setting
     results["build"] = buildOk ? check("build", "PASSED") : check("build", "FAILED", std::string("build is the app version, like 1.4.2 or 1.4.2+381 (letters, digits, . _ + -, at most 64)"));
     const auto platform = platformProblems(options.platform, options.platformServices != nullptr);
     results["platform"] = platform.empty() ? check("platform", "PASSED") : check("platform", "FAILED", join(platform, "; "));
-    results["sentry"] = check("sentry", "SKIPPED", std::string("Sentry is not set up yet."));
     if (!config.empty() || !buildOk)
     {
         for (const auto& key : runKeys) results[key] = check(key, "SKIPPED", std::string("Fix the config and the build first."));
@@ -350,6 +352,18 @@ ValidationReport validate(const Options& options, const ValidateOptions& setting
             for (const auto& d : sent.total.bugs.dropped)
                 if (d.reportId == reportId) return check("bug_report", "FAILED", d.code);
             return failedWith("bug_report", sentOrWhy(sent.total.bugs.sent, sent.left.bugReports, sent.total.bugs.stoppedBy));
+        });
+        step("crash_report", [&]() -> std::optional<ValidationCheck> {
+            if (!on("crashReports")) return check("crash_report", "SKIPPED", std::string("The crashReports module is off in TEST."));
+            CrashInput input;
+            input.type = "ValidatorTestCrash";
+            input.message = "A test crash from the Krtuworks validator";
+            const auto made = k.reportCrash(input);
+            if (!made) return check("crash_report", "FAILED", std::string("The crash was not kept on this device."));
+            const auto sent = sendAll(k);
+            for (const auto& d : sent.total.crashes.dropped)
+                if (d.reportId == *made && d.part == "report") return check("crash_report", "FAILED", d.code);
+            return failedWith("crash_report", sentOrWhy(sent.total.crashes.sent, sent.left.crashReports, sent.total.crashes.stoppedBy));
         });
         step("remote_config", [&]() -> std::optional<ValidationCheck> {
             k.refreshConfig();

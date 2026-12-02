@@ -23,6 +23,8 @@ namespace
 	constexpr int32 ReminderOrder = 19000;
 	/** A reminder nobody answers means "later". */
 	constexpr float ReminderSeconds = 20.0f;
+	/** The "Sent" line stays this long. */
+	constexpr float NoticeSeconds = 4.0f;
 
 	/** One question waiting for its answer: set once, by whoever comes first. */
 	template <class TAnswer>
@@ -55,6 +57,7 @@ namespace
 
 	using FPendingAnswer = TPending<krtu::UiAnswer>;
 	using FPendingReminder = TPending<krtu::UiReminderAnswer>;
+	using FPendingCrash = TPending<krtu::UiCrashAnswer>;
 
 	class FSlateUiHost final : public IKrtuworksUiHost, public std::enable_shared_from_this<FSlateUiHost>
 	{
@@ -107,10 +110,30 @@ namespace
 			return Pending->Get();
 		}
 
+		bool asksAfterCrash() const override { return true; }
+
+		krtu::UiCrashAnswer askCrash() override
+		{
+			if (IsInGameThread())
+			{
+				return krtu::UiCrashAnswer::Later;
+			}
+			const std::shared_ptr<FPendingCrash> Pending = std::make_shared<FPendingCrash>();
+			AsyncTask(ENamedThreads::GameThread, [Self = shared_from_this(), Pending]() { Self->OpenCrashCorner(Pending); });
+			return Pending->Get();
+		}
+
+		void notice(const std::string& Text) override
+		{
+			AsyncTask(ENamedThreads::GameThread, [Self = shared_from_this(), Line = KrtuworksConvert::ToFString(Text)]() { Self->OpenNotice(Line); });
+		}
+
 		void Shutdown() override
 		{
 			RemoveOverlay();
 			CloseReminder(krtu::UiReminderAnswer::Later);
+			CloseCrashCorner(krtu::UiCrashAnswer::Later);
+			CloseNotice();
 			if (Waiting)
 			{
 				Waiting->Set(krtu::UiAnswer());
@@ -276,6 +299,100 @@ namespace
 			}
 		}
 
+		/** Game thread: the "game closed unexpectedly" prompt in the corner, like the link reminder, for ReminderSeconds. */
+		void OpenCrashCorner(const std::shared_ptr<FPendingCrash>& Pending)
+		{
+			CloseCrashCorner(krtu::UiCrashAnswer::Later);
+			if (GEngine == nullptr || GEngine->GameViewport == nullptr)
+			{
+				Pending->Set(krtu::UiCrashAnswer::Later);
+				return;
+			}
+			CrashAsking = Pending;
+			const std::weak_ptr<FSlateUiHost> Weak = weak_from_this();
+			CrashCorner = SNew(SKrtuworksReminder)
+							  .Look(Look)
+							  .Title(Look->Text("crashPrompt.title"))
+							  .Body(Look->Text("crashPrompt.body"))
+							  .LaterLabel(Look->Text("crashPrompt.later"))
+							  .AcceptLabel(Look->Text("crashPrompt.tell"))
+							  .OnLink(FKrtuworksChosen::CreateLambda([Weak]() { AnswerCrashCorner(Weak, krtu::UiCrashAnswer::Tell); }))
+							  .OnLater(FKrtuworksChosen::CreateLambda([Weak]() { AnswerCrashCorner(Weak, krtu::UiCrashAnswer::Later); }));
+			GEngine->GameViewport->AddViewportWidgetContent(CrashCorner.ToSharedRef(), ReminderOrder);
+			CrashTimer = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Pending](float) {
+				if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+				{
+					if (Self->CrashAsking == Pending)
+					{
+						Self->CloseCrashCorner(krtu::UiCrashAnswer::Later);
+					}
+				}
+				return false;
+			}), ReminderSeconds);
+		}
+
+		static void AnswerCrashCorner(const std::weak_ptr<FSlateUiHost>& Weak, krtu::UiCrashAnswer Answer)
+		{
+			AsyncTask(ENamedThreads::GameThread, [Weak, Answer]() {
+				if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+				{
+					Self->CloseCrashCorner(Answer);
+				}
+			});
+		}
+
+		void CloseCrashCorner(krtu::UiCrashAnswer Answer)
+		{
+			if (CrashCorner.IsValid() && GEngine != nullptr && GEngine->GameViewport != nullptr)
+			{
+				GEngine->GameViewport->RemoveViewportWidgetContent(CrashCorner.ToSharedRef());
+			}
+			CrashCorner.Reset();
+			if (CrashAsking)
+			{
+				FTSTicker::GetCoreTicker().RemoveTicker(CrashTimer);
+				CrashAsking->Set(Answer);
+				CrashAsking.reset();
+			}
+		}
+
+		/** Game thread: a line in the corner that goes away by itself. */
+		void OpenNotice(const FString& Line)
+		{
+			CloseNotice();
+			if (GEngine == nullptr || GEngine->GameViewport == nullptr)
+			{
+				return;
+			}
+			Notice = SNew(SKrtuworksNotice).Look(Look).Text(Line);
+			GEngine->GameViewport->AddViewportWidgetContent(Notice.ToSharedRef(), ReminderOrder);
+			const std::weak_ptr<FSlateUiHost> Weak = weak_from_this();
+			const TSharedPtr<SKrtuworksNotice> Shown = Notice;
+			NoticeTimer = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Shown](float) {
+				if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+				{
+					if (Self->Notice == Shown)
+					{
+						Self->CloseNotice();
+					}
+				}
+				return false;
+			}), NoticeSeconds);
+		}
+
+		void CloseNotice()
+		{
+			if (Notice.IsValid())
+			{
+				FTSTicker::GetCoreTicker().RemoveTicker(NoticeTimer);
+				if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+				{
+					GEngine->GameViewport->RemoveViewportWidgetContent(Notice.ToSharedRef());
+				}
+				Notice.Reset();
+			}
+		}
+
 		std::shared_ptr<FKrtuworksUiLook> Look;
 		// Game thread only, from here on.
 		TSharedPtr<SKrtuworksScreen> Overlay;
@@ -286,6 +403,11 @@ namespace
 		TSharedPtr<SKrtuworksReminder> Reminder;
 		std::shared_ptr<FPendingReminder> Reminding;
 		FTSTicker::FDelegateHandle ReminderTimer;
+		TSharedPtr<SKrtuworksReminder> CrashCorner;
+		std::shared_ptr<FPendingCrash> CrashAsking;
+		FTSTicker::FDelegateHandle CrashTimer;
+		TSharedPtr<SKrtuworksNotice> Notice;
+		FTSTicker::FDelegateHandle NoticeTimer;
 	};
 }
 

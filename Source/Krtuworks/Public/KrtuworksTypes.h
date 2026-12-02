@@ -374,6 +374,56 @@ struct KRTUWORKS_API FKrtuworksBugReport
 	bool bDuplicate = false;
 };
 
+/** One of the player's crash issues as the player sees it. */
+USTRUCT(BlueprintType)
+struct KRTUWORKS_API FKrtuworksCrashIssue
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Id;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Title;
+
+	/** NEW, INVESTIGATING, RESOLVED or IGNORED. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Status;
+
+	/** The build the fix shipped in (empty until it is fixed). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString FixedIn;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString LastReportedAt;
+};
+
+/** How the last launch ended when it ended without closing in front of the player. */
+USTRUCT(BlueprintType)
+struct KRTUWORKS_API FKrtuworksCrashedLastTime
+{
+	GENERATED_BODY()
+
+	/** False after a clean end: the other fields are then empty. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	bool bHappened = false;
+
+	/** When the launch was last seen alive. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString At;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Build;
+
+	/** The report sent for it (an out-of-memory end), if any. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString ReportId;
+
+	/** Two launches in a row ended so within their first 30 seconds: the game may start in a safe mode. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	bool bCrashLoop = false;
+};
+
 USTRUCT(BlueprintType)
 struct KRTUWORKS_API FKrtuworksFileVersion
 {
@@ -485,7 +535,7 @@ struct KRTUWORKS_API FKrtuworksValidationCheck
 {
 	GENERATED_BODY()
 
-	/** config, build, platform, sign_in, session, events, remote_config, cloud_save, progress, bug_report or sentry. */
+	/** config, build, platform, sign_in, session, events, remote_config, cloud_save, progress, bug_report or crash_report. */
 	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
 	FString Key;
 

@@ -270,6 +270,83 @@ FReply SKrtuworksChoice::OnMouseButtonDown(const FGeometry&, const FPointerEvent
 	return FReply::Handled().SetUserFocus(AsShared(), EFocusCause::Mouse);
 }
 
+// ── SKrtuworksNote ───────────────────────────────────────────────────────
+
+void SKrtuworksNote::Construct(const FArguments& InArgs)
+{
+	const FKrtuworksUiTheme& Theme = InArgs._Theme;
+	bPad = InArgs._Pad;
+	const int32 MaxCharacters = InArgs._MaxCharacters;
+	const FKrtuworksTyped OnTyped = InArgs._OnTyped;
+	const TSharedRef<FSlateBrush> Rest = MakeShared<FSlateBrush>(KrtuworksParts::Rounded(Theme.Raised, Theme.RadiusSmall, Theme.Line, 1.0f));
+	FocusBrush = KrtuworksParts::Rounded(Theme.Raised, Theme.RadiusSmall, Theme.Accent, 2.0f);
+	Field = SNew(SMultiLineEditableTextBox)
+				.Font(KrtuworksParts::Font(Theme, 15))
+				.ForegroundColor(FSlateColor(Theme.Text))
+				.HintText(FText::FromString(InArgs._Hint))
+				.Text(FText::FromString(MaxCharacters > 0 ? InArgs._Initial.Left(MaxCharacters) : InArgs._Initial))
+				.AutoWrapText(true)
+				.OnTextChanged_Lambda([this, MaxCharacters, OnTyped](const FText& Typed) {
+					const FString Value = Typed.ToString();
+					if (MaxCharacters > 0 && Value.Len() > MaxCharacters)
+					{
+						Field->SetText(FText::FromString(Value.Left(MaxCharacters)));
+					}
+					OnTyped.ExecuteIfBound();
+				});
+	ChildSlot[SNew(SBox).MinDesiredHeight(112.0f).MaxDesiredHeight(220.0f)
+		[SNew(SBorder)
+				.BorderImage_Lambda([this, Rest]() { return HasKeyboardFocus() || HasFocusedDescendants() ? &FocusBrush : &*Rest; })
+				.Padding(FMargin(2.0f))[Field.ToSharedRef()]]];
+}
+
+FString SKrtuworksNote::GetValue() const
+{
+	return Field.IsValid() ? Field->GetText().ToString() : FString();
+}
+
+bool SKrtuworksNote::HasText() const
+{
+	return !GetValue().TrimStartAndEnd().IsEmpty();
+}
+
+TSharedPtr<SWidget> SKrtuworksNote::GetFocusTarget() const
+{
+	if (bPad)
+	{
+		return ConstCastSharedRef<SWidget>(AsShared());
+	}
+	return Field;
+}
+
+void SKrtuworksNote::Edit()
+{
+	if (FSlateApplication::IsInitialized() && Field.IsValid())
+	{
+		FSlateApplication::Get().SetUserFocus(0, Field.ToSharedRef(), EFocusCause::SetDirectly);
+	}
+}
+
+FReply SKrtuworksNote::OnKeyDown(const FGeometry&, const FKeyEvent& InKeyEvent)
+{
+	if (bPad && IsAccept(InKeyEvent.GetKey()))
+	{
+		Edit();
+		return FReply::Handled();
+	}
+	return FReply::Unhandled();
+}
+
+FReply SKrtuworksNote::OnMouseButtonDown(const FGeometry&, const FPointerEvent& MouseEvent)
+{
+	if (bPad && MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		Edit();
+		return FReply::Handled();
+	}
+	return FReply::Unhandled();
+}
+
 // ── SKrtuworksQr ─────────────────────────────────────────────────────────
 
 void SKrtuworksQr::Construct(const FArguments& InArgs)

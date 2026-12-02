@@ -15,6 +15,7 @@
 
 #include "KrtuworksSubsystem.generated.h"
 
+class FKrtuworksCrashWatch;
 class FKrtuworksUiSlot;
 class IKrtuworksUiHost;
 struct FKrtuworksUiLook;
@@ -35,6 +36,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksIdentityChanged, const FKr
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksMergeSettled, const FString&, PreviousSubject, int32, WaitingSaves);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksLinkReminder, const FString&, Reason);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksBugFixed, const FKrtuworksBugReport&, Report);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksCrashFixed, const FKrtuworksCrashIssue&, Issue);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksPlatformLinkNotice, const FString&, PlatformAccountId, const FString&, State);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksPlatformSaveConflictNotice, const FKrtuworksPlatformSaveConflict&, Conflict);
 
@@ -69,6 +71,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Krtuworks|Bugs")
 	FKrtuworksBugFixed OnBugFixed;
 
+	/** One of the player's crash issues was fixed since the game last looked: tell the player "fixed in <FixedIn>". */
+	UPROPERTY(BlueprintAssignable, Category = "Krtuworks|Crashes")
+	FKrtuworksCrashFixed OnCrashFixed;
+
 	/**
 	 * The Steam account the session proved is not mirrored and the player should hear why. State is PENDING_CONSENT
 	 * (ask the player, then the Call node's answerPlatformConsent {allow}), LIMIT (a game uses at most two Steam
@@ -88,6 +94,19 @@ public:
 	/** A line for the bug reports' log (kept in memory, the last 32 KB; sent only inside a report the player makes). */
 	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Bugs")
 	void Log(const FString& Message);
+
+	/**
+	 * A crash the game caught, as a crash report: kept on the device first and sent when it can be. The crash itself
+	 * always goes; the level, the place, the last events and log lines and a picture of the screen only while the
+	 * player's statistics are on. Nothing is kept when the crashReports module is off or the same crash came less
+	 * than a minute ago. Fatal crashes, ensures and hangs are reported by the SDK itself (Project Settings).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Crashes")
+	void ReportCrash(const FString& Type, const FString& Message, bool bHandled = true);
+
+	/** How the last launch ended when it ended without closing in front of the player (bHappened is false after a clean end). */
+	UFUNCTION(BlueprintPure, Category = "Krtuworks|Crashes")
+	FKrtuworksCrashedLastTime GetCrashedLastTime() const;
 
 	/** The SDK started (krtuworks-config.json read and valid). */
 	UFUNCTION(BlueprintPure, Category = "Krtuworks")
@@ -286,6 +305,7 @@ public:
 
 private:
 	void EnqueueWrite(TFunction<void(krtu::Client&)> Write);
+	void EnqueueWriteAt(const krtu::CallMoment& Moment, TFunction<void(krtu::Client&)> Write);
 	void BuildUi();
 	void RunUi(TFunction<krtu::UiResult(krtu::UiController&)> Work, TFunction<void(const FKrtuworksScreenResult&)> OnDone);
 	void OnEnterBackground();
@@ -298,6 +318,8 @@ private:
 	TUniquePtr<UE::Tasks::FPipe> Writes;
 	/** When SamplePosition next hands a position to the core (game thread only). */
 	double NextPositionLook = 0.0;
+	/** The engine's side of crash reports; running while the settings capture crashes. */
+	std::shared_ptr<FKrtuworksCrashWatch> CrashWatch;
 	FDelegateHandle BackgroundHandle;
 	FDelegateHandle ForegroundHandle;
 	/** The screens' look and sentences, the host that draws them and the controller (replaced when a sentence changes). */

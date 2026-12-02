@@ -109,6 +109,18 @@ BugReportView BugReportView::fromJson(const Json& json)
     return view;
 }
 
+CrashIssueView CrashIssueView::fromJson(const Json& json)
+{
+    CrashIssueView view;
+    view.id = typesStringOr(json, "id");
+    view.title = typesStringOr(json, "title");
+    view.status = typesStringOr(json, "status");
+    view.fixedIn = json.getString("fixedIn");
+    view.fixedAt = json.getString("fixedAt");
+    view.lastReportedAt = typesStringOr(json, "lastReportedAt");
+    return view;
+}
+
 AchievementView AchievementView::fromJson(const Json& json)
 {
     AchievementView view;

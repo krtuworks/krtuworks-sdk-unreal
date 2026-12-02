@@ -238,6 +238,12 @@ void Identity::addListener(Listener listener)
     listeners_.push_back(std::move(listener));
 }
 
+void Identity::setChanging(std::function<void(const PlayerTurn&)> changing)
+{
+    std::lock_guard<std::mutex> lock(listenersMutex_);
+    changing_ = std::move(changing);
+}
+
 std::string Identity::key(const std::string& name) const
 {
     return "krtu:" + opts_.clientId + ":" + name;
@@ -348,6 +354,32 @@ void Identity::saveDeviceKey(const DeviceKey& deviceKey)
 
 void Identity::adopt(const std::optional<StoredTokens>& next)
 {
+    PlayerTurn leaving;
+    const auto changes = [&] {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (tokens_) leaving.subject = tokens_->subject;
+        leaving.generation = generation_.load();
+        return leaving.subject != (next ? std::optional<std::string>(next->subject) : std::nullopt);
+    }();
+    if (changes)
+    {
+        std::function<void(const PlayerTurn&)> changing;
+        {
+            std::lock_guard<std::mutex> lock(listenersMutex_);
+            changing = changing_;
+        }
+        if (changing)
+        {
+            try
+            {
+                changing(leaving);
+            }
+            catch (...)
+            {
+                // The player changes all the same.
+            }
+        }
+    }
     if (next) putJson(secrets_, key("tokens"), next->toJson());
     else secrets_.remove(key("tokens"));
     std::lock_guard<std::mutex> lock(stateMutex_);

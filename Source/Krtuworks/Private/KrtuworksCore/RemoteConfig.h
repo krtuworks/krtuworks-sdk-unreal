@@ -16,7 +16,7 @@ class RemoteConfig
 {
 public:
     /// The SDK modules the owner switches per app and environment.
-    static const char* const modules[19];
+    static const char* const modules[20];
 
     RemoteConfig(const Resolved& opts, Api& api, KeyValueStore& store);
 
@@ -31,6 +31,8 @@ public:
     std::map<std::string, bool> moduleStates() const;
     /// The owner's switch that rules this build, ALL over TELEMETRY.
     std::optional<BuildSwitch> switchForBuild() const;
+    /// The studio's crash settings (the server's defaults before any are read).
+    CrashSettings crashSettings() const;
     /// A value of the app's config; null when the owner set none.
     Json get(const std::string& key) const;
     /// True when `build` is older than `minVersion` (dotted numbers; a build's `+meta` is ignored).

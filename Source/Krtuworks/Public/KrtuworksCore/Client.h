@@ -27,7 +27,7 @@ class KRTU_API Client
 {
 public:
     /// The terms a new guest accepts on the age screen (Krtuworks ID Terms + Privacy, the versions this SDK shows).
-    static constexpr const char* currentTerms = "TERMS:v1 PRIVACY:v1";
+    static constexpr const char* currentTerms = "TERMS:v1 PRIVACY:v2";
 
     /// Makes the SDK ready: the player and the remote config this device kept; then, in the background, what
     /// follows a player's arrival (queues, session, unfinished saves) and the server's config.
@@ -56,6 +56,12 @@ public:
     /// The player changed: signed_in · guest · signed_out · merged · deletion_pending · sanctioned. Called on the
     /// SDK's thread that made the change; it must not wait for the SDK.
     void setIdentityChangedHandler(std::function<void(const IdentityChange&)> handler);
+    /// Called right before another player (or nobody) takes over, while the earlier player still plays, on the
+    /// SDK's thread that makes the change; the change waits for it. An engine layer clears here what it told the
+    /// engine about the player (the crash reporter's session and statistics choice), so nothing written after
+    /// the change can be told as the earlier player's. It is given the leaving player's turn. Keep it short; it
+    /// must not call the SDK.
+    void setPlayerChangingHandler(std::function<void(const PlayerTurn& leaving)> handler);
     /// A merged account's waiting queues moved to the signed-in player (after the server confirmed the merge).
     void setMergeSettledHandler(std::function<void(const MergeSettlement&)> handler);
     /// A guest has something to lose (first_achievement, first_save or play_time) and the app's `linkReminder`
@@ -123,7 +129,7 @@ public:
     /// `module_disabled` when the owner turned bug reports off, `too_many_reports` when 20 wait on the device,
     /// std::invalid_argument when the input can never be taken. Returns the report's id on this device.
     std::string reportBug(const BugReportInput& input);
-    /// A line for the bug reports' log (kept in memory, the last 32 KB; sent only inside a report the player makes).
+    /// A line for the bug and crash reports' log (kept in memory, the last 32 KB / 64 KB; sent only inside a report the player makes, a crash's only with statistics on).
     void log(const std::string& message);
     /// The player's bug reports in this app, newest first, with their status and the build a fix shipped in.
     std::vector<BugReportView> myBugReports();
@@ -133,6 +139,37 @@ public:
     /// setBugFixedHandler for a game that hands the fix on (to another thread): `receiver` returns whether the fix
     /// reached the player; false keeps it to tell on the next look. Replaces the handler.
     void setBugFixedReceiver(std::function<bool(const BugReportView&)> receiver);
+
+    // ── Crash reports ────────────────────────────────────────────────────
+
+    /// A crash the game caught or the engine layer saw (an ensure, a hang): kept on this device first and sent when it
+    /// can be. The crash itself (type, message, frames, device, memory, build, session) always goes; the level, the
+    /// place, the last events and log lines, the picture and the frames before it only while the player's statistics
+    /// are on. The core never walks a stack: the caller names the frames. Fatal crashes go through the engine's crash
+    /// reporter. Returns the report's id on this device, or nothing when the crashReports module is off, the same
+    /// crash came less than a minute ago, or 50 wait. std::invalid_argument for a kind the game cannot report.
+    std::optional<std::string> reportCrash(const CrashInput& input);
+    std::optional<std::string> reportCrash(const std::string& type, const std::string& message, const std::vector<CrashFrame>& frames = {}, bool handled = true,
+                                           const std::optional<std::string>& level = std::nullopt, const std::optional<EventPosition>& position = std::nullopt);
+    /// The crash issues the player ran into in this app, newest first, with the build a fix shipped in.
+    std::vector<CrashIssueView> myCrashes();
+    /// Called for each crash issue of the player fixed since the app last looked (at a player's arrival and on myCrashes).
+    void setCrashFixedHandler(std::function<void(const CrashIssueView&)> handler);
+    /// setCrashFixedHandler for a game that hands the fix on (to another thread): `receiver` returns whether the fix
+    /// reached the player; false keeps it to tell on the next look. Replaces the handler.
+    void setCrashFixedReceiver(std::function<bool(const CrashIssueView&)> receiver);
+    /// How the last launch ended when it ended without closing in front of the player; nothing after a clean end.
+    /// It is reported (out of memory) only with the low-memory evidence in its marker, otherwise only told here.
+    std::optional<CrashedLastTime> crashedLastTime() const;
+    /// What the engine layer lines its own capture up with (read it about once a second).
+    CrashSetup crashSetup() const;
+    /// Whose a crash is, read where it happens (any thread): put it in CrashInput::context when the report is made later.
+    CrashContext crashContext() const;
+    /// The device's memory as the game knows it; `lowMemory` is a warning that the device ran low: a launch that ends within a minute of the last warning is reported as out of memory.
+    void noteCrashMemory(const CrashMemory& memory);
+    /// A frame of the screen (a JPEG, at most 640 px on its long edge) for the ring of the last 15 seconds that goes
+    /// with a crash report; ignored while pictures are not wanted (see crashSetup().media).
+    void addCrashFrame(const std::string& image);
 
     // ── Other players ────────────────────────────────────────────────────
 
@@ -304,7 +341,7 @@ public:
 
     // ── Sending and the app's life ───────────────────────────────────────
 
-    /// Sends what waits: progress first (it must not wait behind telemetry), then bug reports, then events. One send at a time.
+    /// Sends what waits: progress first (it must not wait behind telemetry), then crash and bug reports, then events. One send at a time.
     SendResult flush();
     /// What waits on this device for the signed-in player (or the anonymous queue).
     WaitingCounts waiting();

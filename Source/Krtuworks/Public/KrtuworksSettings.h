@@ -121,6 +121,23 @@ public:
 	UPROPERTY(Config, VisibleAnywhere, Category = "Krtuworks")
 	FString AppSlug;
 
+	/**
+	 * Lines the engine's own crash capture up with the SDK: the build's crash data (which report, session, build,
+	 * platform, statistics choice) goes with every fatal crash, ensures, hangs and errors in the log are reported, and
+	 * a picture and the last seconds of frames go with a report while the player's statistics and the studio's crash
+	 * media are on. Off: only Report Crash and the SDK's launch check (crashed last time) remain.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Crashes")
+	bool bCaptureCrashes = true;
+
+	/**
+	 * The crash reporter's address from the console's crash settings page (use the LIVE one for shipped builds). The
+	 * editor writes it to DataRouterUrl under [CrashReportClient] in Config/DefaultEngine.ini. Fatal crashes reach the
+	 * server only through the engine's crash reporter: Project Settings > Packaging > "Include Crash Reporter" must be on.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Crashes")
+	FString CrashReporterUrl;
+
 	/** How the player signs in with Krtuworks ID on the ready-made screens. */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
 	EKrtuworksSignInMode SignInMode = EKrtuworksSignInMode::Automatic;
@@ -132,6 +149,10 @@ public:
 	/** Shows the "link a Krtuworks ID" prompt in the corner when the SDK says a guest has something to lose. Off when the game handles OnLinkReminder itself. */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
 	bool bLinkReminder = true;
+
+	/** After a crash, asks the player in a corner "What happened?" once and sends the answer as a CRASH bug report. Off when the game asks in its own way. */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
+	bool bAskAfterCrash = true;
 
 	/** Asks the player which save to keep when Steam Cloud holds a different copy than the server. Off when the game handles OnPlatformSaveConflict itself. */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
@@ -156,5 +177,9 @@ public:
 
 #if WITH_EDITOR
 	virtual void PostInitProperties() override;
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+
+	/** Writes CrashReporterUrl to DataRouterUrl in the project's DefaultEngine.ini when it differs (an empty address changes nothing). */
+	void ApplyCrashReporterUrl() const;
 #endif
 };

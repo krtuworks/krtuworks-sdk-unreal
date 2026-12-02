@@ -123,12 +123,13 @@ void SKrtuworksReminder::Construct(const FArguments& InArgs)
 	const FKrtuworksChosen Link = InArgs._OnLink;
 	const FKrtuworksChosen Later = InArgs._OnLater;
 	const TSharedRef<SVerticalBox> Text = SNew(SVerticalBox);
-	Text->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 2.0f))[KrtuworksParts::Text(Theme, Held->Text("reminder.title"), 14, Theme.Text, true)];
-	Text->AddSlot().AutoHeight()[KrtuworksParts::Text(Theme, Held->Text("reminder.body"), 13, Theme.Muted)];
+	const auto Say = [&Held](const FString& Own, const char* Key) { return Own.IsEmpty() ? Held->Text(Key) : Own; };
+	Text->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 2.0f))[KrtuworksParts::Text(Theme, Say(InArgs._Title, "reminder.title"), 14, Theme.Text, true)];
+	Text->AddSlot().AutoHeight()[KrtuworksParts::Text(Theme, Say(InArgs._Body, "reminder.body"), 13, Theme.Muted)];
 	const TSharedRef<SVerticalBox> Actions = SNew(SVerticalBox);
 	Actions->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
-		[SNew(SKrtuworksButton).Theme(Theme).Ghost(true).Label(Held->Text("reminder.later")).OnPressed(FKrtuworksPress::CreateLambda([Later]() { Later.ExecuteIfBound(); }))];
-	Actions->AddSlot().AutoHeight()[SNew(SKrtuworksButton).Theme(Theme).Label(Held->Text("reminder.link")).OnPressed(FKrtuworksPress::CreateLambda([Link]() { Link.ExecuteIfBound(); }))];
+		[SNew(SKrtuworksButton).Theme(Theme).Ghost(true).Label(Say(InArgs._LaterLabel, "reminder.later")).OnPressed(FKrtuworksPress::CreateLambda([Later]() { Later.ExecuteIfBound(); }))];
+	Actions->AddSlot().AutoHeight()[SNew(SKrtuworksButton).Theme(Theme).Label(Say(InArgs._AcceptLabel, "reminder.link")).OnPressed(FKrtuworksPress::CreateLambda([Link]() { Link.ExecuteIfBound(); }))];
 	// Only the card takes the pointer: the rest of the screen stays the game's.
 	SetVisibility(EVisibility::SelfHitTestInvisible);
 	ChildSlot[SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(FMargin(16.0f))
@@ -137,4 +138,14 @@ void SKrtuworksReminder::Construct(const FArguments& InArgs)
 					.BorderImage_Lambda([Brush = MakeShared<FSlateBrush>(KrtuworksParts::Rounded(Theme.Surface, Theme.Radius, Theme.Line, 1.0f))]() { return &*Brush; })
 					.Padding(FMargin(16.0f, 14.0f))
 					[SNew(SHorizontalBox) + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Text] + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(14.0f, 0.0f, 0.0f, 0.0f))[Actions]]]]];
+}
+
+void SKrtuworksNotice::Construct(const FArguments& InArgs)
+{
+	const FKrtuworksUiTheme& Theme = InArgs._Look->Theme;
+	SetVisibility(EVisibility::HitTestInvisible);
+	ChildSlot[SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(FMargin(16.0f))
+		[SNew(SBorder)
+				.BorderImage_Lambda([Brush = MakeShared<FSlateBrush>(KrtuworksParts::Rounded(Theme.Surface, Theme.Radius, Theme.Line, 1.0f))]() { return &*Brush; })
+				.Padding(FMargin(16.0f, 12.0f))[KrtuworksParts::Text(Theme, InArgs._Text, 14, Theme.Text, true)]]];
 }

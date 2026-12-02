@@ -33,6 +33,8 @@ namespace KrtuworksConvert
 	FKrtuworksPlatformSaveConflict ToPlatformSaveConflict(const krtu::PlatformSaveConflict& Conflict);
 	FKrtuworksDeviceLink ToDeviceLink(const krtu::DeviceLink& Link);
 	FKrtuworksBugReport ToBugReport(const krtu::BugReportView& Report);
+	FKrtuworksCrashIssue ToCrashIssue(const krtu::CrashIssueView& Issue);
+	FKrtuworksCrashedLastTime ToCrashedLastTime(const std::optional<krtu::CrashedLastTime>& Last);
 	FKrtuworksValidationReport ToValidationReport(const krtu::ValidationReport& Report);
 
 	/** Whatever the core threw, as the error a Blueprint node hands on (a cancelled wait is `cancelled`). */

@@ -6,6 +6,7 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/Input/SMultiLineEditableTextBox.h"
 
 #include <vector>
 
@@ -130,6 +131,49 @@ private:
 	bool bSelected = false;
 	bool bCard = false;
 	FKrtuworksPress OnPressed;
+};
+
+DECLARE_DELEGATE(FKrtuworksTyped);
+
+/**
+ * The multi-line field of the crash form. With a keyboard the field itself takes the focus; on a gamepad the field is a
+ * card that opens the platform's keyboard when Accept (A) is pressed.
+ */
+class SKrtuworksNote : public SCompoundWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SKrtuworksNote)
+		: _Pad(false)
+	{
+	}
+	SLATE_ARGUMENT(FKrtuworksUiTheme, Theme)
+	/** Shown while the field is empty. */
+	SLATE_ARGUMENT(FString, Hint)
+	/** What the field starts with (the player's words when the form comes back). */
+	SLATE_ARGUMENT(FString, Initial)
+	/** A gamepad drives the screen: the card is what takes the focus. */
+	SLATE_ARGUMENT(bool, Pad)
+	SLATE_ARGUMENT(int32, MaxCharacters)
+	SLATE_EVENT(FKrtuworksTyped, OnTyped)
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs);
+
+	FString GetValue() const;
+	bool HasText() const;
+	/** The widget that takes the focus first: the card on a gamepad, else the field. */
+	TSharedPtr<SWidget> GetFocusTarget() const;
+
+	virtual bool SupportsKeyboardFocus() const override { return bPad; }
+	virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
+
+private:
+	void Edit();
+
+	TSharedPtr<SMultiLineEditableTextBox> Field;
+	FSlateBrush FocusBrush;
+	bool bPad = false;
 };
 
 /** A QR code painted as whole-pixel boxes (crisp at any size) with its quiet zone; dark modules black on white. */

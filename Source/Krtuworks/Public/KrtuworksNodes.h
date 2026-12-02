@@ -60,7 +60,7 @@ public:
 	/**
 	 * Plays as a guest on this device (on Steam, as the Steam account's player). A new guest needs the age
 	 * screen's answers: the birth date (yyyy-MM-dd, 13 or older) and AcceptedTerms (empty = the terms this SDK
-	 * shows, TERMS:v1 PRIVACY:v1). Leave both empty for a device that already played.
+	 * shows, TERMS:v1 PRIVACY:v2). Leave both empty for a device that already played.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Sign-in", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
 	static UKrtuworksSignInAsGuest* SignInAsGuest(const UObject* WorldContextObject, const FString& BirthDate, const FString& AcceptedTerms);
@@ -539,7 +539,8 @@ public:
  * session proved no platform account) · answerPlatformConsent {allow} (the player's answer for a Steam account
  * waiting in OnPlatformLinkNotice; answers {platformLink}) · syncPlatformFiles (lines Steam Cloud up with the mirrored
  * slots now; a copy waiting for the player's choice comes through OnPlatformSaveConflict) · requestGuestDeletion · cancelGuestDeletion ·
- * guestDataExport {request?} · reportAvatar {subject, reason, note?} (another player's profile picture:
+ * reportCrash {type?, message?, handled?} (a crash the game caught, no picture; answers {reportId}, null when nothing was kept) ·
+ * myCrashes (answers {issues}) · crashedLastTime (answers {crashedLastTime}, null after a clean end) · guestDataExport {request?} · reportAvatar {subject, reason, note?} (another player's profile picture:
  * SEXUAL, HATE, VIOLENCE, IMPERSONATION, SPAM or OTHER; answers {already}).
  */
 UCLASS()

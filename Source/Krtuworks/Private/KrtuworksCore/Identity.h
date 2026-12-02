@@ -118,7 +118,7 @@ public:
     static constexpr const char* deviceKeyGrant = "urn:krtuworks:params:oauth:grant-type:device-key";
     static constexpr const char* steamTicketGrant = "urn:krtuworks:params:oauth:grant-type:steam-ticket";
     static constexpr const char* deviceCodeGrant = "urn:ietf:params:oauth:grant-type:device_code";
-    static constexpr const char* currentTerms = "TERMS:v1 PRIVACY:v1";
+    static constexpr const char* currentTerms = "TERMS:v1 PRIVACY:v2";
 
     using Listener = std::function<void(const IdentityChange&)>;
     using Authenticate = std::function<std::string(const std::string& url, const std::string& scheme, const CancelToken& cancel)>;
@@ -128,6 +128,10 @@ public:
     /// Listeners hear every change, on the thread that made it, sometimes while the identity is locked: they
     /// must not wait for the SDK.
     void addListener(Listener listener);
+    /// Runs right before another player (or nobody) takes over, while the earlier one still plays, on the thread
+    /// that makes the change and outside the identity's own state lock: the change waits for it.
+    /// It is given the leaving player's turn.
+    void setChanging(std::function<void(const PlayerTurn& leaving)> changing);
 
     std::optional<Player> load();
     std::optional<Player> player() const;
@@ -238,6 +242,7 @@ private:
     SingleFlight<StoredTokens> refreshing_;
     std::mutex listenersMutex_;
     std::vector<Listener> listeners_;
+    std::function<void(const PlayerTurn&)> changing_;
     std::function<void(const std::string&)> deletedHandler_;
     std::atomic<bool> merging_{false};
 };

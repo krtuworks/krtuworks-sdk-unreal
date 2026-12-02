@@ -103,6 +103,12 @@ Json BugReports::reportBody(const BugReportInput& input, const std::string& repo
     if (rate && (!bugsFinite(*rate) || *rate < 0 || *rate > 1000)) throw std::invalid_argument("fps is a number from 0 to 1000");
     const auto& p = input.position;
     if (p && (p->area.empty() || utf16Length(p->area) > 100 || !bugsFinite(p->x) || !bugsFinite(p->y))) throw std::invalid_argument("position is {area, x, y, z?}");
+    const auto& crashed = input.crashSessionId;
+    const auto sessionShape = [](const std::string& id) {
+        return id.size() == 24 && id.compare(0, 4, "ses_") == 0 &&
+               std::all_of(id.begin() + 4, id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'); });
+    };
+    if (crashed && !sessionShape(*crashed)) throw std::invalid_argument("crashSessionId is a session id (ses_...)");
 
     auto body = Json::object({{"reportId", reportId}, {"category", input.category}, {"description", description}, {"platform", opts.platform}, {"build", opts.build}});
     if (opts.device)
@@ -137,6 +143,7 @@ Json BugReports::reportBody(const BugReportInput& input, const std::string& repo
         keptLog = cut == std::string::npos ? std::string() : keptLog.substr(cut + 1);
     }
     if (!keptLog.empty()) body["log"] = keptLog;
+    if (crashed) body["crashSessionId"] = *crashed;
     return body;
 }
 

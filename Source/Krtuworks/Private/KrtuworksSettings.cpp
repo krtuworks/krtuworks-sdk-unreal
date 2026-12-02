@@ -1,5 +1,6 @@
 #include "KrtuworksSettings.h"
 
+#include "Misc/ConfigCacheIni.h"
 #include "KrtuworksConvert.h"
 #include "KrtuworksCore/Types.h"
 #include "Misc/FileHelper.h"
@@ -18,6 +19,7 @@ void UKrtuworksSettings::PostInitProperties()
 	{
 		return;
 	}
+	ApplyCrashReporterUrl();
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *KrtuworksConvert::ConfigFilePath()))
 	{
@@ -36,5 +38,30 @@ void UKrtuworksSettings::PostInitProperties()
 	{
 		// Not a krtuworks-config.json: the game's start says so in the log.
 	}
+}
+
+void UKrtuworksSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	ApplyCrashReporterUrl();
+}
+
+void UKrtuworksSettings::ApplyCrashReporterUrl() const
+{
+	const FString Url = CrashReporterUrl.TrimStartAndEnd();
+	if (Url.IsEmpty())
+	{
+		return;
+	}
+	const FString File = FPaths::Combine(FPaths::ProjectConfigDir(), FString(TEXT("DefaultEngine.ini")));
+	GConfig->LoadFile(File);
+	FString Current;
+	GConfig->GetString(TEXT("CrashReportClient"), TEXT("DataRouterUrl"), Current, File);
+	if (Current == Url)
+	{
+		return;
+	}
+	GConfig->SetString(TEXT("CrashReportClient"), TEXT("DataRouterUrl"), *Url, File);
+	GConfig->Flush(false, File);
 }
 #endif

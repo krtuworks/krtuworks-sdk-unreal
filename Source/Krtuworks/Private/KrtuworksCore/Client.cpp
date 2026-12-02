@@ -17,6 +17,7 @@
 #include "Api.h"
 #include "Bugs.h"
 #include "CloudMirror.h"
+#include "Crashes.h"
 #include "Events.h"
 #include "Files.h"
 #include "Identity.h"
@@ -73,6 +74,14 @@ struct Client::Impl
           bugs(
               options, *store, api, [this] { return subject().value_or(anonOwner); }, [this] { return subject(); },
               [this](const std::string& who, const BugReportView& report) { return bugFixedTold(who, report); }),
+          crashes(
+              options, *store, api, [this] { return subject().value_or(anonOwner); }, [this] { return subject(); },
+              [this] {
+                  const auto session = sessions.session();
+                  return session ? std::optional<std::string>(session->id) : std::nullopt;
+              },
+              [this] { return crashesAllowed(); }, [this] { return statisticsOn(); }, [this] { return config.crashSettings(); }, [this] { return levelLabel(); },
+              [this](const std::string& who, const CrashIssueView& issue) { return crashFixedTold(who, issue); }),
           statMirror(makeStatMirror()),
           cloudMirror(makeCloudMirror()),
           presence(
@@ -227,6 +236,7 @@ struct Client::Impl
             events.resetBackoff();
             progress.resetBackoff();
             bugs.resetBackoff();
+            crashes.resetBackoff();
             settler.post([this] { settle(); });
         }
         std::function<void(const IdentityChange&)> handler;
@@ -277,6 +287,7 @@ struct Client::Impl
         events.move(anonOwner, current->subject);
         progress.move(anonOwner, current->subject);
         bugs.move(anonOwner, current->subject);
+        crashes.move(anonOwner, current->subject);
         quietly([this, &current] { settleMerges(current->subject); });
         quietly([this] { readOptOut(); });
         quietly([this] { licences.ensureLoaded(); });
@@ -287,6 +298,7 @@ struct Client::Impl
         quietly([this] { files.resume(); });
         quietly([this] { flush(); });
         if (config.moduleOn("bugReports")) quietly([this] { bugs.checkFixed(); });
+        if (config.moduleOn("crashReports")) quietly([this] { crashes.checkFixed(); });
         if (gamePlatform() != nullptr) quietly([this] { settlePlatformLink(); });
     }
 
@@ -367,6 +379,7 @@ struct Client::Impl
             events.move(previous, current);
             progress.move(previous, current);
             bugs.move(previous, current);
+            crashes.move(previous, current);
             identity.forgetWaitingOwner(previous);
             MergeSettlement settled{previous, files.waitingFor(previous)};
             std::function<void(const MergeSettlement&)> handler;
@@ -420,6 +433,7 @@ struct Client::Impl
         events.drop(owner);
         progress.drop(owner);
         bugs.drop(owner);
+        crashes.drop(owner);
         files.dropOwner(owner);
     }
 
@@ -436,14 +450,17 @@ struct Client::Impl
         if (!data.isNull() && !data.isObject()) throw std::invalid_argument("an event's data is an object");
         if (!telemetryAllowed(moduleOf(type))) return false;
         const auto session = sessions.session();
-        bugs.noteEvent(events.add(type, data.isObject() && !data.empty() ? std::optional<Json>(data) : std::nullopt, position,
-                                  session ? std::optional<std::string>(session->id) : std::nullopt, schemaVersion));
+        const auto made = events.add(type, data.isObject() && !data.empty() ? std::optional<Json>(data) : std::nullopt, position,
+                                     session ? std::optional<std::string>(session->id) : std::nullopt, schemaVersion);
+        bugs.noteEvent(made);
+        crashes.noteEvent(made);
         return true;
     }
 
     bool error(const std::string& message, const std::string& kind, const std::optional<std::string>& fingerprint, bool handled)
     {
         bugs.log("error " + message);
+        crashes.log("error " + message);
         const auto place = levels.inPlay();
         auto data = Json::object({{"kind", kind}, {"message", clientCut(message, 500)}, {"handled", handled}});
         if (fingerprint) data["fingerprint"] = clientCut(*fingerprint, 100);
@@ -479,6 +496,41 @@ struct Client::Impl
         if (!identity.player()) return;
         const auto answer = api.player("/v1/me/telemetry-opt-out", PlayerCall());
         apply(answer.body().getBool("optedOut") == std::optional<bool>(true), true);
+    }
+
+    /// The crashReports module is on and the owner did not switch this build off.
+    bool crashesAllowed() const
+    {
+        const auto off = config.switchForBuild();
+        return config.moduleOn("crashReports") && !(off && off->mode == "ALL");
+    }
+
+    /// The player's statistics are on and the owner did not switch this build's statistics off.
+    bool statisticsOn() const
+    {
+        return !optedOut.load() && !config.switchForBuild();
+    }
+
+    /// The level in play as `world/level/part`.
+    std::optional<std::string> levelLabel() const
+    {
+        const auto place = levels.inPlay();
+        if (!place) return std::nullopt;
+        std::string joined;
+        for (const auto& part : {place->world.value_or(""), place->level, place->part.value_or("")})
+            if (!part.empty()) joined += (joined.empty() ? "" : "/") + part;
+        if (joined.empty()) return std::nullopt;
+        return joined;
+    }
+
+    bool crashFixedTold(const std::string& who, const CrashIssueView& issue)
+    {
+        std::function<bool(const CrashIssueView&)> handler;
+        {
+            std::lock_guard<std::mutex> lock(handlersMutex);
+            handler = crashFixed;
+        }
+        return handler && tellAbout(who, [&handler, &issue] { return handler(issue); });
     }
 
     bool bugFixedTold(const std::string& who, const BugReportView& report)
@@ -786,11 +838,13 @@ struct Client::Impl
         const auto off = config.switchForBuild();
         if (off && off->mode == "ALL")
         {
+            result.crashes.stoppedBy = "switched_off";
             result.bugs.stoppedBy = "switched_off";
             result.events.stoppedBy = "switched_off";
         }
         else
         {
+            result.crashes = crashes.flush();
             result.bugs = bugs.flush();
             result.events = events.flush(config.moduleOn("errors"));
         }
@@ -809,6 +863,7 @@ struct Client::Impl
         quietly([this] {
             if (sessions.due()) presence.onHeartbeat();
         });
+        quietly([this] { crashes.tick(); });
         if (events.persistDue()) quietly([this] { events.persist(); });
         if (statMirror) quietly([this] { statMirror->store(false); });
         if (sessionsWanted()) sessions.retryOpen();
@@ -852,6 +907,7 @@ struct Client::Impl
         quietly([this] { files.sendScheduled(true); });
         if (statMirror) quietly([this] { statMirror->store(true); });
         sessions.end();
+        crashes.end();
         settler.stop();
     }
 
@@ -871,6 +927,7 @@ struct Client::Impl
     Files files;
     ProgressionTracker levels;
     BugReports bugs;
+    CrashReports crashes;
     std::unique_ptr<StatMirror> statMirror;
     std::unique_ptr<CloudMirror> cloudMirror;
     Presence presence;
@@ -900,6 +957,7 @@ struct Client::Impl
     std::function<void(const MergeSettlement&)> mergeSettled;
     std::function<void(const std::string&)> linkReminder;
     std::function<bool(const BugReportView&)> bugFixed;
+    std::function<bool(const CrashIssueView&)> crashFixed;
     std::function<void(const PlatformLink&)> platformLinkNotice;
     std::function<void(const PlatformSaveConflict&)> platformSaveConflict;
 
@@ -929,6 +987,7 @@ std::unique_ptr<Client> Client::initialize(Options options)
     const auto loaded = impl.identity.load();
     impl.sessionOwner = loaded ? std::optional<std::string>(loaded->subject) : std::nullopt;
     impl.config.load();
+    impl.crashes.start();
     impl.identity.addListener([&impl](const IdentityChange& change) { impl.onIdentityChanged(change); });
     impl.identity.setDeletedHandler([&impl](const std::string& owner) { impl.dropOwner(owner); });
     const auto now = impl.uptimeMs();
@@ -979,6 +1038,11 @@ void Client::setIdentityChangedHandler(std::function<void(const IdentityChange&)
 {
     std::lock_guard<std::mutex> lock(impl_->handlersMutex);
     impl_->identityChanged = std::move(handler);
+}
+
+void Client::setPlayerChangingHandler(std::function<void(const PlayerTurn&)> handler)
+{
+    impl_->identity.setChanging(std::move(handler));
 }
 
 void Client::setMergeSettledHandler(std::function<void(const MergeSettlement&)> handler)
@@ -1137,15 +1201,7 @@ const std::vector<std::string>& Client::bugCategories()
 std::string Client::reportBug(const BugReportInput& input)
 {
     if (!impl_->config.moduleOn("bugReports")) throw Error("module_disabled", "Bug reports are off in this app.", 403);
-    std::optional<std::string> level;
-    if (const auto place = impl_->levels.inPlay())
-    {
-        std::string joined;
-        for (const auto& part : {place->world.value_or(""), place->level, place->part.value_or("")})
-            if (!part.empty()) joined += (joined.empty() ? "" : "/") + part;
-        if (!joined.empty()) level = joined;
-    }
-    auto reportId = impl_->bugs.report(input, level);
+    auto reportId = impl_->bugs.report(input, impl_->levelLabel());
     impl_->scheduleFlush();
     return reportId;
 }
@@ -1153,6 +1209,7 @@ std::string Client::reportBug(const BugReportInput& input)
 void Client::log(const std::string& message)
 {
     impl_->bugs.log(message);
+    impl_->crashes.log(message);
 }
 
 std::vector<BugReportView> Client::myBugReports()
@@ -1175,6 +1232,96 @@ void Client::setBugFixedReceiver(std::function<bool(const BugReportView&)> recei
 {
     std::lock_guard<std::mutex> lock(impl_->handlersMutex);
     impl_->bugFixed = std::move(receiver);
+}
+
+std::optional<std::string> Client::reportCrash(const CrashInput& input)
+{
+    std::optional<std::string> reportId;
+    if (input.context) atMoment(input.context->moment, [&] { reportId = impl_->crashes.report(input); });
+    else reportId = impl_->crashes.report(input);
+    if (reportId) impl_->scheduleFlush();
+    return reportId;
+}
+
+std::optional<std::string> Client::reportCrash(const std::string& type, const std::string& message, const std::vector<CrashFrame>& frames, bool handled, const std::optional<std::string>& level,
+                                               const std::optional<EventPosition>& position)
+{
+    CrashInput input;
+    input.type = type;
+    input.message = message;
+    input.frames = frames;
+    input.handled = handled;
+    input.level = level;
+    input.position = position;
+    return reportCrash(input);
+}
+
+std::vector<CrashIssueView> Client::myCrashes()
+{
+    return impl_->crashes.mine();
+}
+
+void Client::setCrashFixedHandler(std::function<void(const CrashIssueView&)> handler)
+{
+    std::function<bool(const CrashIssueView&)> told;
+    if (handler)
+        told = [handler = std::move(handler)](const CrashIssueView& issue) {
+            handler(issue);
+            return true;
+        };
+    setCrashFixedReceiver(std::move(told));
+}
+
+void Client::setCrashFixedReceiver(std::function<bool(const CrashIssueView&)> receiver)
+{
+    std::lock_guard<std::mutex> lock(impl_->handlersMutex);
+    impl_->crashFixed = std::move(receiver);
+}
+
+std::optional<CrashedLastTime> Client::crashedLastTime() const
+{
+    return impl_->crashes.crashedLastTime();
+}
+
+CrashSetup Client::crashSetup() const
+{
+    CrashSetup setup;
+    setup.enabled = impl_->crashesAllowed();
+    setup.statistics = impl_->statisticsOn();
+    setup.settings = impl_->config.crashSettings();
+    setup.media = setup.enabled && setup.statistics && setup.settings.media;
+    if (const auto session = impl_->sessions.session()) setup.sessionId = session->id;
+    return setup;
+}
+
+CrashContext Client::crashContext() const
+{
+    // Read again when the player changed while it was read: every part is then of one player.
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const auto before = impl_->identity.turn();
+        CrashContext context;
+        context.moment = callMoment();
+        // The statistics choice in memory is the player's who plays now: a moment of another player has none.
+        context.statistics = context.moment.subject == before.subject && impl_->statisticsOn();
+        if (const auto session = impl_->sessions.session()) context.sessionId = session->id;
+        context.level = impl_->levelLabel();
+        const auto after = impl_->identity.turn();
+        if (after.subject == before.subject && after.generation == before.generation) return context;
+    }
+    CrashContext unsure;
+    unsure.moment = callMoment();
+    return unsure;
+}
+
+void Client::noteCrashMemory(const CrashMemory& memory)
+{
+    impl_->crashes.noteMemory(memory);
+}
+
+void Client::addCrashFrame(const std::string& image)
+{
+    impl_->crashes.addFrame(image);
 }
 
 const std::vector<std::string>& Client::avatarReportReasons()
@@ -1502,12 +1649,13 @@ std::vector<ResumedUpload> Client::resumeFiles()
 WaitingCounts Client::waiting()
 {
     const auto owner = impl_->subject().value_or(anonOwner);
-    return WaitingCounts{impl_->events.size(owner), impl_->progress.waiting(owner), impl_->bugs.waiting()};
+    return WaitingCounts{impl_->events.size(owner), impl_->progress.waiting(owner), impl_->bugs.waiting(), impl_->crashes.waiting()};
 }
 
 void Client::setForeground(bool foreground)
 {
     impl_->sessions.setForeground(foreground);
+    impl_->crashes.setForeground(foreground);
     if (foreground) return;
     quietly([this] { impl_->events.persist(); });
     if (impl_->statMirror) quietly([this] { impl_->statMirror->store(true); });
@@ -1520,6 +1668,7 @@ void Client::online()
     impl_->events.resetBackoff();
     impl_->progress.resetBackoff();
     impl_->bugs.resetBackoff();
+    impl_->crashes.resetBackoff();
     impl_->sessions.resetOpenBackoff();
     impl_->settler.post([this] {
         quietly([this] { impl_->sentSettings(impl_->files.sendScheduled(true)); });

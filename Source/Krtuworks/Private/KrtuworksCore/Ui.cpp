@@ -15,6 +15,26 @@ namespace krtu
 namespace
 {
 const char* const underageKey = "krtu:ui:underageUntil";
+const char* const crashAskedKey = "krtu:ui:crashAsked";
+/// What the report's description holds at most (characters).
+constexpr std::size_t crashTextCharacters = 4000;
+
+/// `text` without the space around it, cut to `crashTextCharacters` characters (never inside a UTF-8 character).
+std::string crashAnswerText(const std::string& text)
+{
+    const auto space = [](unsigned char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    std::size_t begin = 0;
+    std::size_t end = text.size();
+    while (begin < end && space(static_cast<unsigned char>(text[begin]))) ++begin;
+    while (end > begin && space(static_cast<unsigned char>(text[end - 1]))) --end;
+    std::size_t characters = 0;
+    for (std::size_t at = begin; at < end; ++at)
+    {
+        if ((static_cast<unsigned char>(text[at]) & 0xC0) == 0x80) continue;
+        if (++characters > crashTextCharacters) return text.substr(begin, at - begin);
+    }
+    return text.substr(begin, end - begin);
+}
 
 UiResult signedIn(const Player& player)
 {
@@ -847,5 +867,69 @@ void UiController::remind()
         if (!lock.owns_lock()) return;
     }
     if (host_->remind() == UiReminderAnswer::Link) signIn();
+}
+
+// ── The question after a crash ──────────────────────────────────────────
+
+UiCrashOutcome UiController::askAfterCrash()
+{
+    const auto last = client_->crashedLastTime();
+    const auto player = client_->player();
+    if (!options_.askAfterCrash || !host_->asksAfterCrash() || !last || last->crashLoop || !player) return UiCrashOutcome::Skipped;
+    if (last->subject && *last->subject != player->subject) return UiCrashOutcome::Skipped;
+    if (!client_->moduleStates()["bugReports"] || remembered(options_.memory->get(crashAskedKey)) == last->at) return UiCrashOutcome::Skipped;
+    if (askingCrash_.exchange(true)) return UiCrashOutcome::Skipped;
+    struct Reset
+    {
+        std::atomic<bool>& flag;
+        ~Reset() { flag.store(false); }
+    } reset{askingCrash_};
+    options_.memory->set(crashAskedKey, Json(last->at).dump());
+    // The question is about this player's crash: whoever plays when the corner or the form is answered,
+    // the words are this player's, never shown to or sent for another.
+    const std::optional<std::string> owner = player->subject;
+    if (host_->askCrash() != UiCrashAnswer::Tell) return UiCrashOutcome::Cancelled;
+    std::lock_guard<std::recursive_mutex> lock(flow_);
+    try
+    {
+        std::string problem;
+        std::string written;
+        for (;;)
+        {
+            if (playerSubject() != owner) return UiCrashOutcome::Cancelled;
+            UiScreen screen;
+            screen.kind = UiScreenKind::Crash;
+            screen.crashProblem = problem;
+            screen.crashText = written;
+            const UiAnswer answer = once(screen);
+            if (answer.kind != UiAnswerKind::Send || playerSubject() != owner) return UiCrashOutcome::Cancelled;
+            const std::string text = crashAnswerText(answer.text);
+            if (text.empty()) continue;
+            written = answer.text;
+            try
+            {
+                BugReportInput report;
+                report.category = "CRASH";
+                report.description = text;
+                report.crashSessionId = last->sessionId;
+                client_->reportBug(report);
+                host_->notice(t("crash.sent"));
+                return UiCrashOutcome::Sent;
+            }
+            catch (const Error& err)
+            {
+                if (err.code() == "module_disabled") return UiCrashOutcome::Cancelled;
+                problem = t(err.code() == "too_many_reports" ? "crash.waiting" : "error.generic");
+            }
+            catch (const std::exception&)
+            {
+                problem = t("error.generic");
+            }
+        }
+    }
+    catch (const HostClosed&)
+    {
+        return UiCrashOutcome::Cancelled;
+    }
 }
 }  // namespace krtu

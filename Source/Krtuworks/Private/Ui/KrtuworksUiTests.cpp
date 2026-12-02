@@ -100,6 +100,7 @@ bool FKrtuworksUiScreensTest::RunTest(const FString& Parameters)
 		{krtu::UiScreenKind::Error, TEXT("error"), 1},
 		{krtu::UiScreenKind::Waiting, TEXT("waiting"), 2},
 		{krtu::UiScreenKind::Device, TEXT("console code"), 1},
+		{krtu::UiScreenKind::Crash, TEXT("what happened"), 2},
 	};
 	for (const auto& Entry : Screens)
 	{
@@ -119,6 +120,14 @@ bool FKrtuworksUiScreensTest::RunTest(const FString& Parameters)
 
 	const TSharedRef<SKrtuworksReminder> Reminder = SNew(SKrtuworksReminder).Look(Look);
 	TestTrue(TEXT("the corner reminder draws Link and Later"), CountOf(Reminder, Button) >= 2);
+	krtu::UiScreen Again = ScreenOf(krtu::UiScreenKind::Crash);
+	Again.crashProblem = "Too many reports are waiting to be sent. Try again later.";
+	const TSharedRef<SKrtuworksScreen> CrashAgain = SNew(SKrtuworksScreen).Look(Look).Screen(Again);
+	TestTrue(TEXT("the crash form comes back with its sentence and a field to focus"), CountOf(CrashAgain, Button) >= 2 && CrashAgain->GetInitialFocus().IsValid());
+	const TSharedRef<SKrtuworksReminder> CrashCorner = SNew(SKrtuworksReminder).Look(Look).Title(TEXT("The game closed unexpectedly")).Body(TEXT("Tell the developers what you were doing?")).LaterLabel(TEXT("Not now")).AcceptLabel(TEXT("Tell them"));
+	TestTrue(TEXT("the crash corner draws Tell them and Not now"), CountOf(CrashCorner, Button) >= 2);
+	const TSharedRef<SKrtuworksNotice> Notice = SNew(SKrtuworksNotice).Look(Look).Text(TEXT("Sent. Thanks."));
+	TestTrue(TEXT("the sent line draws"), Notice->GetChildren() && Notice->GetChildren()->Num() > 0);
 	const TSharedRef<SKrtuworksSignIn> SignIn = SNew(SKrtuworksSignIn).Look(Look);
 	TestTrue(TEXT("the sign-in button draws"), SignIn->GetChildren() && SignIn->GetChildren()->Num() > 0);
 	const TSharedRef<SKrtuworksAccountChip> Chip = SNew(SKrtuworksAccountChip).Look(Look);

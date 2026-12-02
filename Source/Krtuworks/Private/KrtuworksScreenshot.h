@@ -10,4 +10,7 @@ namespace KrtuworksScreenshot
 	 * bytes, or with nothing when the engine draws no picture (a server, -nullrhi) or gives none within 3 seconds.
 	 */
 	void Capture(int32 Quality, TFunction<void(TArray<uint8>)> Done);
+
+	/** Capture() scaled down so neither edge passes `MaxEdge` pixels (0: not scaled): a crash report's picture and frames. */
+	void CaptureScaled(int32 Quality, int32 MaxEdge, TFunction<void(TArray<uint8>)> Done);
 }

@@ -25,9 +25,9 @@ std::vector<long long> configVersionParts(const std::string& version)
 }
 }  // namespace
 
-const char* const RemoteConfig::modules[19] = {
+const char* const RemoteConfig::modules[20] = {
     "sessions", "progression", "combat", "economy", "items", "ui", "performance", "settings", "errors", "bugReports", "achievements", "stats", "cloudSave", "remoteConfig", "abTests", "customEvents",
-    "leaderboards", "presence", "positions",
+    "leaderboards", "presence", "positions", "crashReports",
 };
 
 RemoteConfig::RemoteConfig(const Resolved& opts, Api& api, KeyValueStore& store) : opts_(opts), api_(api), store_(store), value_(Json::object())
@@ -110,6 +110,18 @@ std::optional<BuildSwitch> RemoteConfig::switchForBuild() const
         if (s.mode == "TELEMETRY" && !telemetry) telemetry = s;
     }
     return telemetry;
+}
+
+CrashSettings RemoteConfig::crashSettings() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto& crash = value_["crash"];
+    CrashSettings out;
+    out.media = crash.getBool("media") != std::optional<bool>(false);
+    out.framesPerSecond = crash.getInt("framesPerSecond") == std::optional<std::int64_t>(2) ? 2 : 1;
+    const auto hang = crash.getNumber("hangSeconds");
+    out.hangSeconds = hang && *hang >= 2 && *hang <= 30 ? static_cast<int>(*hang) : 5;
+    return out;
 }
 
 Json RemoteConfig::get(const std::string& name) const

@@ -9,6 +9,8 @@
 #include "Internationalization/Internationalization.h"
 #include "Kismet/GameplayStatics.h"
 #include "KrtuworksConvert.h"
+#include "KrtuworksCrashWatch.h"
+#include "KrtuworksScreenshot.h"
 #include "KrtuworksHandOff.h"
 #include "KrtuworksTurns.h"
 #include "KrtuworksCore/Store.h"
@@ -363,6 +365,28 @@ void UKrtuworksSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		}
 		return KrtuworksHandOff::Wait([](std::function<void()> Run) { AsyncTask(ENamedThreads::GameThread, [Run = MoveTemp(Run)]() { Run(); }); }, Tell, FixHandOffWait);
 	});
+	// Same hand-off as a fixed bug: told once it has reached the game thread with its player still playing.
+	Client->setCrashFixedReceiver([Self, Weak](const krtu::CrashIssueView& Issue) {
+		const std::optional<krtu::PlayerTurn> Turn = NoticeTurn(Weak);
+		if (!Turn)
+		{
+			return false;
+		}
+		const FKrtuworksCrashIssue Converted = KrtuworksConvert::ToCrashIssue(Issue);
+		const auto Tell = [Self, Weak, Owner = *Turn, Converted]() {
+			const bool bTold = Self.IsValid() && Self->OnCrashFixed.IsBound() && StillPlays(Weak, Owner);
+			if (bTold)
+			{
+				Self->OnCrashFixed.Broadcast(Converted);
+			}
+			return bTold;
+		};
+		if (IsInGameThread())
+		{
+			return Tell();
+		}
+		return KrtuworksHandOff::Wait([](std::function<void()> Run) { AsyncTask(ENamedThreads::GameThread, [Run = MoveTemp(Run)]() { Run(); }); }, Tell, FixHandOffWait);
+	});
 	Client->setPlatformLinkNoticeHandler([Self, Weak](const krtu::PlatformLink& Link) {
 		const std::optional<krtu::PlayerTurn> Turn = NoticeTurn(Weak);
 		if (!Turn)
@@ -403,6 +427,28 @@ void UKrtuworksSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			}
 		});
 	});
+	if (Settings.bCaptureCrashes)
+	{
+		CrashWatch = std::make_shared<FKrtuworksCrashWatch>();
+		FKrtuworksCrashWatch::FOptions WatchOptions;
+		WatchOptions.Client = Client;
+		WatchOptions.Platform = ToFString(ValidatorOptions ? ValidatorOptions->platform : std::string());
+		WatchOptions.Build = GetDefault<UGeneralProjectSettings>()->ProjectVersion;
+		// Ensures and hangs are found off the game thread: they go to the core through the same run helper as the nodes' work.
+		WatchOptions.Report = [this](krtu::CrashInput Input) {
+			RunErased([Input = MoveTemp(Input)](krtu::Client& C) { C.reportCrash(Input); }, []() {},
+				[](const FKrtuworksError& Error) { UE_LOG(LogKrtuworks, Warning, TEXT("Krtuworks: a crash report was not kept: %s (%s)"), *Error.Message, *Error.Code); });
+		};
+		CrashWatch->Start(MoveTemp(WatchOptions));
+		// Before another player takes over, the crash reporter forgets the earlier one: the change waits until the
+		// game thread has cleared it, however long a busy game thread takes (no lock it needs is held meanwhile).
+		Client->setPlayerChangingHandler([Watch = std::weak_ptr<FKrtuworksCrashWatch>(CrashWatch)](const krtu::PlayerTurn& Leaving) {
+			if (const std::shared_ptr<FKrtuworksCrashWatch> Held = Watch.lock())
+			{
+				Held->ForgetPlayer(Leaving);
+			}
+		});
+	}
 	BackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(this, &UKrtuworksSubsystem::OnEnterBackground);
 	ForegroundHandle = FCoreDelegates::ApplicationHasEnteredForegroundDelegate.AddUObject(this, &UKrtuworksSubsystem::OnEnterForeground);
 
@@ -451,6 +497,7 @@ void UKrtuworksSubsystem::BuildUi()
 	Options.locale = ToStd(FInternationalization::Get().GetCurrentLanguage()->GetName());
 	Options.guests = Settings.bGuests;
 	Options.linkReminder = Settings.bLinkReminder;
+	Options.askAfterCrash = Settings.bAskAfterCrash;
 	Options.platformSaveConflicts = Settings.bPlatformSaveConflicts;
 	Options.signInMode = ResolveSignInMode(Settings.SignInMode);
 	Options.openUrl = [](const std::string& Url) {
@@ -485,7 +532,23 @@ void UKrtuworksSubsystem::RunUi(TFunction<krtu::UiResult(krtu::UiController&)> W
 
 void UKrtuworksSubsystem::EnsurePlayer(TFunction<void(const FKrtuworksScreenResult&)> OnDone)
 {
-	RunUi([](krtu::UiController& Ui) { return Ui.ensurePlayer(); }, MoveTemp(OnDone));
+	const std::shared_ptr<FKrtuworksUiSlot> Slot = UiSlot;
+	RunUi(
+		[Slot](krtu::UiController& Ui) {
+			const krtu::UiResult Result = Ui.ensurePlayer();
+			if (Result.status == krtu::UiStatus::SignedIn)
+			{
+				// The question waits for the player's answer: not on this call's thread, so the game goes on.
+				Async(EAsyncExecution::Thread, [Slot]() {
+					if (const std::shared_ptr<krtu::UiController> Held = Slot ? Slot->Get() : nullptr)
+					{
+						Held->askAfterCrash();
+					}
+				});
+			}
+			return Result;
+		},
+		MoveTemp(OnDone));
 }
 
 void UKrtuworksSubsystem::SignInWithScreens(const krtu::CancelToken& Cancel, TFunction<void(const FKrtuworksScreenResult&)> OnDone)
@@ -572,6 +635,15 @@ void UKrtuworksSubsystem::Validate(TFunction<void(const FKrtuworksValidationRepo
 
 void UKrtuworksSubsystem::Deinitialize()
 {
+	if (CrashWatch)
+	{
+		if (Client)
+		{
+			Client->setPlayerChangingHandler(nullptr);
+		}
+		CrashWatch->Stop();
+		CrashWatch.reset();
+	}
 	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Remove(BackgroundHandle);
 	FCoreDelegates::ApplicationHasEnteredForegroundDelegate.Remove(ForegroundHandle);
 	if (Writes)
@@ -593,6 +665,7 @@ void UKrtuworksSubsystem::Deinitialize()
 		Held->setMergeSettledHandler(nullptr);
 		Held->setLinkReminderHandler(nullptr);
 		Held->setBugFixedHandler(nullptr);
+		Held->setCrashFixedHandler(nullptr);
 		Held->setPlatformLinkNoticeHandler(nullptr);
 		Held->setPlatformSaveConflictHandler(nullptr);
 		// The shutdown ends the session over the network: it goes on its own thread, which keeps the client
@@ -671,13 +744,21 @@ bool UKrtuworksSubsystem::TrackAt(const FString& Type, const FKrtuworksEventData
 
 void UKrtuworksSubsystem::EnqueueWrite(TFunction<void(krtu::Client&)> Write)
 {
+	if (!Client || !Writes)
+	{
+		return;
+	}
+	// Who plays and the time are taken now: the pipe runs the write later, and a write made before a player switch stays with the first player.
+	EnqueueWriteAt(Client->callMoment(), MoveTemp(Write));
+}
+
+void UKrtuworksSubsystem::EnqueueWriteAt(const krtu::CallMoment& Moment, TFunction<void(krtu::Client&)> Write)
+{
 	std::shared_ptr<krtu::Client> Held = Client;
 	if (!Held || !Writes)
 	{
 		return;
 	}
-	// Who plays and the time are taken now: the pipe runs the write later, and a write made before a player switch stays with the first player.
-	const krtu::CallMoment Moment = Held->callMoment();
 	Writes->Launch(TEXT("KrtuworksWrite"), [Held, Moment, Write = MoveTemp(Write)]() {
 		try
 		{
@@ -761,6 +842,47 @@ void UKrtuworksSubsystem::ReportError(const FString& Message, const FString& Kin
 void UKrtuworksSubsystem::Log(const FString& Message)
 {
 	EnqueueWrite([Text = ToStd(Message)](krtu::Client& C) { C.log(Text); });
+}
+
+void UKrtuworksSubsystem::ReportCrash(const FString& Type, const FString& Message, bool bHandled)
+{
+	if (!Client)
+	{
+		return;
+	}
+	krtu::CrashInput Input;
+	Input.type = ToStd(Type);
+	Input.message = ToStd(Message);
+	Input.handled = bHandled;
+	// The report belongs to whoever plays now, whatever happens while the picture is taken: their session,
+	// statistics choice and level as of now.
+	Input.context = Client->crashContext();
+	const krtu::CallMoment Moment = Input.context->moment;
+	const krtu::PlayerTurn Turn = Client->playerTurn();
+	if (!Client->crashSetup().media)
+	{
+		EnqueueWriteAt(Moment, [Input](krtu::Client& C) { C.reportCrash(Input); });
+		return;
+	}
+	TWeakObjectPtr<UKrtuworksSubsystem> Self(this);
+	KrtuworksScreenshot::CaptureScaled(80, 1920, [Self, Moment, Turn, Input](TArray<uint8> Bytes) mutable {
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		// The engine draws the picture at the end of a later frame: when anyone else played in between, it
+		// may show them; the report stays the caller's, without it.
+		if (Bytes.Num() > 0 && Self->Client && KrtuworksTurns::StillPlays(*Self->Client, Turn))
+		{
+			Input.screenshot = KrtuworksConvert::ToBytes(Bytes);
+		}
+		Self->EnqueueWriteAt(Moment, [Input](krtu::Client& C) { C.reportCrash(Input); });
+	});
+}
+
+FKrtuworksCrashedLastTime UKrtuworksSubsystem::GetCrashedLastTime() const
+{
+	return Client ? KrtuworksConvert::ToCrashedLastTime(Client->crashedLastTime()) : FKrtuworksCrashedLastTime();
 }
 
 void UKrtuworksSubsystem::IncrementStat(const FString& Key, double By)
@@ -852,6 +974,10 @@ void UKrtuworksSubsystem::OnEnterBackground()
 	{
 		Client->setForeground(false);
 	}
+	if (CrashWatch)
+	{
+		CrashWatch->SetForeground(false);
+	}
 }
 
 void UKrtuworksSubsystem::OnEnterForeground()
@@ -859,6 +985,10 @@ void UKrtuworksSubsystem::OnEnterForeground()
 	if (Client)
 	{
 		Client->setForeground(true);
+	}
+	if (CrashWatch)
+	{
+		CrashWatch->SetForeground(true);
 	}
 	KrtuworksPlatform::Resumed();
 }
