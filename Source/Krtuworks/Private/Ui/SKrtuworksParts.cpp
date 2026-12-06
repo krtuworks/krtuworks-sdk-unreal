@@ -1,6 +1,13 @@
 #include "SKrtuworksParts.h"
 
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "KrtuworksUiScale.h"
+#include "Ui/KrtuworksUiLook.h"
+#include "UnrealClient.h"
+#include "Widgets/Images/SThrobber.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
@@ -43,6 +50,26 @@ namespace KrtuworksParts
 		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
 	}
 
+	FVector2D ViewportSize()
+	{
+		if (GEngine != nullptr && GEngine->GameViewport != nullptr && GEngine->GameViewport->Viewport != nullptr)
+		{
+			const FIntPoint Size = GEngine->GameViewport->Viewport->GetSizeXY();
+			if (Size.X > 0 && Size.Y > 0)
+			{
+				return FVector2D(Size.X, Size.Y);
+			}
+		}
+		return FVector2D(KrtuworksUiScale::DesignWidth, KrtuworksUiScale::DesignHeight);
+	}
+
+	float ScreenLayoutHeight(const FKrtuworksUiLook& Look, const FGeometry& Geometry)
+	{
+		const FVector2D Viewport = ViewportSize();
+		const float PixelsPerUnit = KrtuworksUiScale::LayoutScale(static_cast<float>(Viewport.X), static_cast<float>(Viewport.Y), Look.Scale);
+		return Geometry.GetAbsoluteSize().Y / FMath::Max(0.01f, PixelsPerUnit);
+	}
+
 	FSlateBrush Rounded(const FLinearColor& Fill, float Radius, const FLinearColor& Outline, float OutlineWidth)
 	{
 		return FSlateRoundedBoxBrush(Fill, Radius, Outline, OutlineWidth);
@@ -64,41 +91,73 @@ namespace KrtuworksParts
 			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
 			.BorderBackgroundColor(Theme.Raised)
 			.Padding(FMargin(6.0f, 2.0f))
-			[SNew(STextBlock).Text(FText::FromString(Glyph)).Font(Font(Theme, 11, true)).ColorAndOpacity(FSlateColor(Theme.Text))];
+			[SNew(STextBlock).Text(FText::FromString(Glyph)).Font(Font(Theme, 14, true)).ColorAndOpacity(FSlateColor(Theme.Text))];
 	}
 }
 
 // ── SKrtuworksButton ─────────────────────────────────────────────────────
 
+void SKrtuworksScaled::Construct(const FArguments& InArgs)
+{
+	Look = InArgs._Look;
+	SetVisibility(EVisibility::SelfHitTestInvisible);
+	ChildSlot[SNew(SDPIScaler).DPIScale_Lambda([this]() { return Scale; }).Visibility(EVisibility::SelfHitTestInvisible)[InArgs._Content.Widget]];
+}
+
+void SKrtuworksScaled::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+	const FVector2D Viewport = KrtuworksParts::ViewportSize();
+	// What the engine (its DPI curve and the window) already applies above this widget is divided out.
+	const float Inherited = FMath::Max(0.01f, AllottedGeometry.GetAccumulatedLayoutTransform().GetScale());
+	Scale = KrtuworksUiScale::LayoutScale(static_cast<float>(Viewport.X), static_cast<float>(Viewport.Y), Look ? Look->Scale : 1.0f) / Inherited;
+}
+
 void SKrtuworksButton::Construct(const FArguments& InArgs)
 {
 	const FKrtuworksUiTheme& Theme = InArgs._Theme;
-	const bool bFilled = !InArgs._Ghost && !InArgs._Link;
-	const FLinearColor Fill = bFilled ? Theme.Accent : FLinearColor::Transparent;
-	const FLinearColor Ink = InArgs._Link ? Theme.Accent : (InArgs._Ghost ? Theme.Text : Theme.AccentInk);
-	NormalBrush = KrtuworksParts::Rounded(Fill, Theme.RadiusSmall, Theme.Line, InArgs._Ghost ? 1.0f : 0.0f);
+	bFocusable = InArgs._Focusable;
+	bDisabled = InArgs._Disabled;
+	const bool bFilled = !InArgs._Ghost && !InArgs._Link && !bDisabled;
+	const FLinearColor Soft(Theme.Surface.R, Theme.Surface.G, Theme.Surface.B, 0.94f);
+	const FLinearColor Fill = bFilled ? Theme.Accent : (bDisabled ? Theme.Raised : (InArgs._Compact ? Soft : FLinearColor::Transparent));
+	// A compact button is round: its corner radius is half its height.
+	const float Radius = InArgs._Compact ? InArgs._MinHeight * 0.5f : Theme.RadiusSmall;
+	const FLinearColor Ink = bDisabled ? Theme.Muted : (InArgs._Link ? Theme.Accent : (InArgs._Ghost ? Theme.Text : Theme.AccentInk));
+	NormalBrush = KrtuworksParts::Rounded(Fill, Radius, Theme.Line, InArgs._Ghost ? 1.0f : 0.0f);
 	// The focus ring is the text colour on the accent fill, the accent colour everywhere else.
-	FocusBrush = KrtuworksParts::Rounded(Fill, Theme.RadiusSmall, bFilled ? Theme.Text : Theme.Accent, 3.0f);
+	FocusBrush = bDisabled ? NormalBrush : KrtuworksParts::Rounded(Fill, Radius, bFilled ? Theme.Text : Theme.Accent, 3.0f);
 	OnPressed = InArgs._OnPressed;
 
 	const TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	if (InArgs._Leading.IsValid())
+	if (InArgs._Busy)
 	{
-		Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))[InArgs._Leading.ToSharedRef()];
+		Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(SCircularThrobber).Radius(KrtuworksUiScale::U(10.0f))];
 	}
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(InArgs._Label)).Font(KrtuworksParts::Font(Theme, 15, true)).ColorAndOpacity(FSlateColor(Ink))];
+	else
+	{
+		if (InArgs._Leading.IsValid())
+		{
+			Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))[InArgs._Leading.ToSharedRef()];
+		}
+		Row->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(InArgs._Label)).Font(KrtuworksParts::Font(Theme, 15, true)).ColorAndOpacity(FSlateColor(Ink))];
+		if (InArgs._Trailing.IsValid())
+		{
+			Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))[InArgs._Trailing.ToSharedRef()];
+		}
+	}
 
-	ChildSlot[SNew(SBox).MinDesiredHeight(InArgs._Link ? 0.0f : 46.0f)
+	ChildSlot[SNew(SBox).MinDesiredHeight(InArgs._Link ? 0.0f : InArgs._MinHeight)
 		[SNew(SBorder)
-				.BorderImage_Lambda([this]() { return HasKeyboardFocus() || IsHovered() ? &FocusBrush : &NormalBrush; })
-				.Padding(InArgs._Link ? FMargin(2.0f) : FMargin(16.0f, 0.0f))
+				.BorderImage_Lambda([this]() { return !bDisabled && (HasKeyboardFocus() || IsHovered()) ? &FocusBrush : &NormalBrush; })
+				.Padding(InArgs._Link ? FMargin(2.0f) : (InArgs._Compact ? FMargin(4.0f, 0.0f) : FMargin(16.0f, 0.0f)))
 				.HAlign(HAlign_Center)
 				.VAlign(VAlign_Center)[Row]]];
 }
 
 FReply SKrtuworksButton::OnKeyDown(const FGeometry&, const FKeyEvent& InKeyEvent)
 {
-	if (IsAccept(InKeyEvent.GetKey()))
+	if (!bDisabled && IsAccept(InKeyEvent.GetKey()))
 	{
 		OnPressed.ExecuteIfBound();
 		return FReply::Handled();
@@ -108,12 +167,16 @@ FReply SKrtuworksButton::OnKeyDown(const FGeometry&, const FKeyEvent& InKeyEvent
 
 FReply SKrtuworksButton::OnMouseButtonDown(const FGeometry&, const FPointerEvent& MouseEvent)
 {
-	return MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton ? FReply::Handled().SetUserFocus(AsShared(), EFocusCause::Mouse) : FReply::Unhandled();
+	if (MouseEvent.GetEffectingButton() != EKeys::LeftMouseButton)
+	{
+		return FReply::Unhandled();
+	}
+	return bFocusable ? FReply::Handled().SetUserFocus(AsShared(), EFocusCause::Mouse) : FReply::Handled();
 }
 
 FReply SKrtuworksButton::OnMouseButtonUp(const FGeometry&, const FPointerEvent& MouseEvent)
 {
-	if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && IsHovered())
+	if (!bDisabled && MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && IsHovered())
 	{
 		OnPressed.ExecuteIfBound();
 		return FReply::Handled();
@@ -130,7 +193,7 @@ void SKrtuworksStepper::Construct(const FArguments& InArgs)
 	StartIndex = FMath::Clamp(InArgs._StartIndex, 0, FMath::Max(0, Items.Num() - 1));
 	NormalBrush = KrtuworksParts::Rounded(Theme.Raised, Theme.RadiusSmall, Theme.Line, 1.0f);
 	FocusBrush = KrtuworksParts::Rounded(Theme.Raised, Theme.RadiusSmall, Theme.Accent, 3.0f);
-	const FSlateFontInfo Small = KrtuworksParts::Font(Theme, 13);
+	const FSlateFontInfo Small = KrtuworksParts::Font(Theme, 14);
 	ChildSlot[SNew(SBox).MinDesiredHeight(44.0f)
 		[SNew(SBorder)
 				.BorderImage_Lambda([this]() { return HasKeyboardFocus() || IsHovered() ? &FocusBrush : &NormalBrush; })

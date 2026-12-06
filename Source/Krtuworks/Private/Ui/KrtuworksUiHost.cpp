@@ -9,12 +9,15 @@
 #include "GameFramework/PlayerController.h"
 #include "KrtuworksConvert.h"
 #include "SKrtuworksAccount.h"
+#include "SKrtuworksAnnouncements.h"
 #include "SKrtuworksScreen.h"
 #include "Ui/KrtuworksUiLook.h"
 
 #include <chrono>
+#include <functional>
 #include <future>
 #include <mutex>
+#include <optional>
 
 namespace
 {
@@ -58,6 +61,10 @@ namespace
 	using FPendingAnswer = TPending<krtu::UiAnswer>;
 	using FPendingReminder = TPending<krtu::UiReminderAnswer>;
 	using FPendingCrash = TPending<krtu::UiCrashAnswer>;
+	using FPendingAction = TPending<std::optional<krtu::AnnouncementAction>>;
+
+	/** The first page's picture is waited for this long; then the window opens without it. */
+	constexpr float FirstPictureSeconds = 3.0f;
 
 	class FSlateUiHost final : public IKrtuworksUiHost, public std::enable_shared_from_this<FSlateUiHost>
 	{
@@ -123,6 +130,12 @@ namespace
 			return Pending->Get();
 		}
 
+		bool drawsAnnouncements() const override { return true; }
+
+		std::optional<krtu::AnnouncementAction> announcements(krtu::AnnouncementScreen Screen) override { return AskAnnouncements(std::move(Screen), false, false); }
+
+		std::optional<krtu::AnnouncementAction> announcementInbox(krtu::AnnouncementScreen Screen, bool Stale) override { return AskAnnouncements(std::move(Screen), true, Stale); }
+
 		void notice(const std::string& Text) override
 		{
 			AsyncTask(ENamedThreads::GameThread, [Self = shared_from_this(), Line = KrtuworksConvert::ToFString(Text)]() { Self->OpenNotice(Line); });
@@ -131,6 +144,7 @@ namespace
 		void Shutdown() override
 		{
 			RemoveOverlay();
+			CloseAnnouncements(std::nullopt);
 			CloseReminder(krtu::UiReminderAnswer::Later);
 			CloseCrashCorner(krtu::UiCrashAnswer::Later);
 			CloseNotice();
@@ -182,6 +196,12 @@ namespace
 		/** Game thread: the screen has the keyboard and the gamepad (and the cursor) until it closes. */
 		void TakeInput()
 		{
+			TakeInputFor(FocusTarget());
+		}
+
+		/** Game thread: `Target` has the keyboard and the gamepad (and the cursor) until ReleaseInput(). */
+		void TakeInputFor(const TSharedPtr<SWidget>& Target)
+		{
 			if (UWorld* World = GEngine->GameViewport->GetWorld())
 			{
 				if (APlayerController* Controller = GEngine->GetFirstLocalPlayerController(World))
@@ -190,11 +210,11 @@ namespace
 					bCursorBefore = Controller->bShowMouseCursor;
 					Controller->SetShowMouseCursor(true);
 					FInputModeUIOnly Mode;
-					Mode.SetWidgetToFocus(FocusTarget());
+					Mode.SetWidgetToFocus(Target);
 					Controller->SetInputMode(Mode);
 				}
 			}
-			FocusOverlay();
+			FocusWidget(Target);
 		}
 
 		TSharedPtr<SWidget> FocusTarget() const
@@ -202,21 +222,29 @@ namespace
 			return Overlay->GetInitialFocus().IsValid() ? Overlay->GetInitialFocus() : TSharedPtr<SWidget>(Overlay);
 		}
 
-		/** Game thread: focus goes to the screen's first control, now and again once the widget has joined the window's layout on the next frame. */
 		void FocusOverlay()
 		{
-			if (!Overlay.IsValid() || !FSlateApplication::IsInitialized())
+			if (Overlay.IsValid())
+			{
+				FocusWidget(FocusTarget());
+			}
+		}
+
+		/** Game thread: focus goes to `Target`, now and again once the widget has joined the window's layout on the next frame. */
+		void FocusWidget(const TSharedPtr<SWidget>& Target)
+		{
+			if (!Target.IsValid() || !FSlateApplication::IsInitialized())
 			{
 				return;
 			}
-			FSlateApplication::Get().SetUserFocus(0, FocusTarget(), EFocusCause::SetDirectly);
-			const std::weak_ptr<FSlateUiHost> Weak = weak_from_this();
-			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak](float) {
-				if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+			FSlateApplication::Get().SetUserFocus(0, Target, EFocusCause::SetDirectly);
+			const TWeakPtr<SWidget> WeakTarget = Target;
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakTarget](float) {
+				if (const TSharedPtr<SWidget> Held = WeakTarget.Pin())
 				{
-					if (Self->Overlay.IsValid() && FSlateApplication::IsInitialized())
+					if (FSlateApplication::IsInitialized())
 					{
-						FSlateApplication::Get().SetUserFocus(0, Self->FocusTarget(), EFocusCause::SetDirectly);
+						FSlateApplication::Get().SetUserFocus(0, Held, EFocusCause::SetDirectly);
 					}
 				}
 				return false;
@@ -234,6 +262,11 @@ namespace
 				GEngine->GameViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
 			}
 			Overlay.Reset();
+			ReleaseInput();
+		}
+
+		void ReleaseInput()
+		{
 			if (APlayerController* Controller = Player.Get())
 			{
 				Controller->SetShowMouseCursor(bCursorBefore);
@@ -243,6 +276,141 @@ namespace
 			if (FSlateApplication::IsInitialized())
 			{
 				FSlateApplication::Get().SetAllUserFocusToGameViewport();
+			}
+		}
+
+		/** An SDK thread asks for the window or the section: the call blocks until the player closes it. */
+		std::optional<krtu::AnnouncementAction> AskAnnouncements(krtu::AnnouncementScreen Screen, bool bInbox, bool bStale)
+		{
+			if (IsInGameThread())
+			{
+				UE_LOG(LogKrtuworks, Error, TEXT("Krtuworks: the announcements were asked for on the game thread; the screens are only for the SDK's own threads."));
+				Screen.close();
+				return std::nullopt;
+			}
+			const std::shared_ptr<FPendingAction> Pending = std::make_shared<FPendingAction>();
+			const std::shared_ptr<krtu::AnnouncementScreen> Held = std::make_shared<krtu::AnnouncementScreen>(std::move(Screen));
+			AsyncTask(ENamedThreads::GameThread, [Self = shared_from_this(), Held, Pending, bInbox, bStale]() { Self->OpenAnnouncements(Held, Pending, bInbox, bStale); });
+			while (!Pending->Wait(std::chrono::milliseconds(50)))
+			{
+			}
+			return Pending->Get();
+		}
+
+		/** Game thread: puts the window (after its first picture, at most FirstPictureSeconds) or the section up. */
+		void OpenAnnouncements(const std::shared_ptr<krtu::AnnouncementScreen>& Screen, const std::shared_ptr<FPendingAction>& Pending, bool bInbox, bool bStale)
+		{
+			CloseAnnouncements(std::nullopt);
+			if (GEngine == nullptr || GEngine->GameViewport == nullptr || !Screen->isOpen())
+			{
+				UE_LOG(LogKrtuworks, Warning, TEXT("Krtuworks: no game viewport to show the announcements on."));
+				Screen->close();
+				Pending->Set(std::nullopt);
+				return;
+			}
+			AnnouncementsWaiting = Pending;
+			const std::weak_ptr<FSlateUiHost> Weak = weak_from_this();
+			const auto Ended = FKrtuworksAnnouncementEnded::CreateLambda([Weak, Pending](const std::optional<krtu::AnnouncementAction>& Action) {
+				// The widget ends itself from inside its own handler: the host removes it on the next turn.
+				AsyncTask(ENamedThreads::GameThread, [Weak, Pending, Action]() {
+					if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+					{
+						if (Self->AnnouncementsWaiting == Pending)
+						{
+							Self->CloseAnnouncements(Action);
+						}
+					}
+				});
+			});
+			const auto Noticed = FKrtuworksAnnouncementNotice::CreateLambda([Weak](const FString& Line) {
+				AsyncTask(ENamedThreads::GameThread, [Weak, Line]() {
+					if (const std::shared_ptr<FSlateUiHost> Self = Weak.lock())
+					{
+						Self->OpenNotice(Line);
+					}
+				});
+			});
+			if (bInbox)
+			{
+				const TSharedRef<SKrtuworksAnnouncementInbox> Inbox = SNew(SKrtuworksAnnouncementInbox).Look(Look).Screen(Screen).Stale(bStale).OnEnded(Ended).OnNotice(Noticed);
+				AnnouncementsDispose = [Held = TWeakPtr<SKrtuworksAnnouncementInbox>(Inbox)]() {
+					if (const TSharedPtr<SKrtuworksAnnouncementInbox> Pinned = Held.Pin())
+					{
+						Pinned->Dispose();
+					}
+				};
+				ShowAnnouncementsLayer(Inbox);
+				return;
+			}
+			const TSharedRef<SKrtuworksAnnouncementWindow> Window = SNew(SKrtuworksAnnouncementWindow).Look(Look).Screen(Screen).OnEnded(Ended).OnNotice(Noticed);
+			AnnouncementsDispose = [Held = TWeakPtr<SKrtuworksAnnouncementWindow>(Window)]() {
+				if (const TSharedPtr<SKrtuworksAnnouncementWindow> Pinned = Held.Pin())
+				{
+					Pinned->Dispose();
+				}
+			};
+			if (Window->FirstPictureSettled())
+			{
+				ShowAnnouncementsLayer(Window);
+				return;
+			}
+			// The first page waits for its picture; a picture that is not there in time is left out.
+			const std::shared_ptr<float> Waited = std::make_shared<float>(0.0f);
+			AnnouncementsTimer = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Pending, Window, Waited](float DeltaTime) {
+				const std::shared_ptr<FSlateUiHost> Self = Weak.lock();
+				if (!Self || Self->AnnouncementsWaiting != Pending)
+				{
+					return false;
+				}
+				*Waited += DeltaTime;
+				if (!Window->FirstPictureSettled())
+				{
+					if (*Waited < FirstPictureSeconds)
+					{
+						return true;
+					}
+					Window->GiveUpFirstPicture();
+				}
+				Self->ShowAnnouncementsLayer(Window);
+				return false;
+			}), 0.05f);
+		}
+
+		void ShowAnnouncementsLayer(const TSharedRef<SWidget>& Widget)
+		{
+			if (GEngine == nullptr || GEngine->GameViewport == nullptr)
+			{
+				CloseAnnouncements(std::nullopt);
+				return;
+			}
+			AnnouncementsLayer = Widget;
+			GEngine->GameViewport->AddViewportWidgetContent(Widget, ScreenOrder);
+			TakeInputFor(Widget);
+		}
+
+		/** Game thread: takes the window or the section down and answers the waiting call. */
+		void CloseAnnouncements(const std::optional<krtu::AnnouncementAction>& Action)
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(AnnouncementsTimer);
+			AnnouncementsTimer.Reset();
+			if (AnnouncementsDispose)
+			{
+				AnnouncementsDispose();
+				AnnouncementsDispose = nullptr;
+			}
+			if (AnnouncementsLayer.IsValid())
+			{
+				if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+				{
+					GEngine->GameViewport->RemoveViewportWidgetContent(AnnouncementsLayer.ToSharedRef());
+				}
+				AnnouncementsLayer.Reset();
+				ReleaseInput();
+			}
+			if (AnnouncementsWaiting)
+			{
+				AnnouncementsWaiting->Set(Action);
+				AnnouncementsWaiting.reset();
 			}
 		}
 
@@ -396,6 +564,10 @@ namespace
 		std::shared_ptr<FKrtuworksUiLook> Look;
 		// Game thread only, from here on.
 		TSharedPtr<SKrtuworksScreen> Overlay;
+		TSharedPtr<SWidget> AnnouncementsLayer;
+		std::shared_ptr<FPendingAction> AnnouncementsWaiting;
+		std::function<void()> AnnouncementsDispose;
+		FTSTicker::FDelegateHandle AnnouncementsTimer;
 		krtu::UiScreenKind OverlayKind = krtu::UiScreenKind::Error;
 		std::shared_ptr<FPendingAnswer> Waiting;
 		TWeakObjectPtr<APlayerController> Player;

@@ -87,6 +87,20 @@ struct KRTUWORKS_API FKrtuworksUiTheme
 	/** The typeface of every screen; the engine's default font while none is set. The size comes from the screen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Krtuworks|Theme")
 	FSlateFontInfo Font;
+
+	/** The light colours, the dark ones being the defaults above: SetUiTheme(FKrtuworksUiTheme::Light()). Corners and font stay as they are. */
+	static FKrtuworksUiTheme Light()
+	{
+		FKrtuworksUiTheme Made;
+		Made.Surface = FLinearColor::FromSRGBColor(FColor(0xFF, 0xFF, 0xFF));
+		Made.Raised = FLinearColor::FromSRGBColor(FColor(0xF2, 0xF2, 0xF5));
+		Made.Line = FLinearColor::FromSRGBColor(FColor(0xE5, 0xE5, 0xEA));
+		Made.Text = FLinearColor::FromSRGBColor(FColor(0x1D, 0x1D, 0x1F));
+		Made.Muted = FLinearColor::FromSRGBColor(FColor(0x6E, 0x6E, 0x73));
+		Made.Danger = FLinearColor::FromSRGBColor(FColor(0xD9, 0x3A, 0x3F));
+		Made.Backdrop = FLinearColor(0.04f, 0.047f, 0.063f, 0.5f);
+		return Made;
+	}
 };
 
 /**
@@ -164,6 +178,14 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
 	FKrtuworksUiTheme Theme;
+
+	/**
+	 * The size of the ready-made screens: 1 is the 1280x800 design size, and they grow with the screen from there
+	 * whatever DPI curve the game has. A scale under 0.97 is raised to it: the smallest text never draws under 17 px at
+	 * 1280x800, the Steam Deck's minimum.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens", meta = (ClampMin = "0.1", ClampMax = "4"))
+	float UiScale = 1.0f;
 
 	/**
 	 * The game's own sentences for the screens, by key (age.title, device.go, error.offline …): the English text

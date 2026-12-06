@@ -281,6 +281,24 @@ public:
 	 */
 	std::shared_ptr<krtu::UiController> GetUi() const;
 
+	/**
+	 * The launch window of announcements with the ready-made screen (nothing when there is no page, the player is
+	 * offline, or every page was offered already in this launch). `OnDone` runs on the game thread with the action of the
+	 * button the player pressed, or nothing when the window closed. An https address is already open in the browser; a
+	 * deep link is the game's to follow.
+	 */
+	void ShowAnnouncements(TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone);
+
+	/** The "Announcements" section with the ready-made screen (offline: the kept copy, marked as possibly out of date). Same `OnDone` as ShowAnnouncements. */
+	void ShowAnnouncementInbox(TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone);
+
+	/**
+	 * The size of the ready-made screens: 1 is the 1280x800 design size (they grow with the screen from there, whatever
+	 * DPI curve the game has). A scale that would put the smallest text under 17 px at 1280x800, the Steam Deck's
+	 * minimum, is raised to the one that does not. It starts as Project Settings' UiScale.
+	 */
+	void SetUiScale(float Scale);
+
 	/** The screens' look and sentences, for the module's own widgets. */
 	std::shared_ptr<FKrtuworksUiLook> GetUiLook() const { return UiLook; }
 
@@ -307,6 +325,7 @@ private:
 	void EnqueueWrite(TFunction<void(krtu::Client&)> Write);
 	void EnqueueWriteAt(const krtu::CallMoment& Moment, TFunction<void(krtu::Client&)> Write);
 	void BuildUi();
+	void ShowAnnouncementScreen(bool bInbox, TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone);
 	void RunUi(TFunction<krtu::UiResult(krtu::UiController&)> Work, TFunction<void(const FKrtuworksScreenResult&)> OnDone);
 	void OnEnterBackground();
 	void OnEnterForeground();

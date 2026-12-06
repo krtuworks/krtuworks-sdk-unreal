@@ -25,9 +25,9 @@ std::vector<long long> configVersionParts(const std::string& version)
 }
 }  // namespace
 
-const char* const RemoteConfig::modules[20] = {
+const char* const RemoteConfig::modules[22] = {
     "sessions", "progression", "combat", "economy", "items", "ui", "performance", "settings", "errors", "bugReports", "achievements", "stats", "cloudSave", "remoteConfig", "abTests", "customEvents",
-    "leaderboards", "presence", "positions", "crashReports",
+    "leaderboards", "presence", "positions", "crashReports", "purchases", "announcements",
 };
 
 RemoteConfig::RemoteConfig(const Resolved& opts, Api& api, KeyValueStore& store) : opts_(opts), api_(api), store_(store), value_(Json::object())

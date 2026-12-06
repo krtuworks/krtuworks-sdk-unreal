@@ -179,6 +179,22 @@ public:
     virtual UiCrashAnswer askCrash() { return UiCrashAnswer::Later; }
     /// A short line that fades by itself ("Sent. Thanks."); takes no answer.
     virtual void notice(const std::string& text) { (void)text; }
+    /// Whether this host draws the announcement window and the "Announcements" section. A host that does not is never asked.
+    virtual bool drawsAnnouncements() const { return false; }
+    /// Draws the launch window on `screen` and blocks until it closes: the action of the pressed button, or nothing when
+    /// the player closed it or its pages left. The screen's calls (press, show, close) block too: not for a game's main thread.
+    virtual std::optional<AnnouncementAction> announcements(AnnouncementScreen screen)
+    {
+        screen.close();
+        return std::nullopt;
+    }
+    /// Draws the "Announcements" section on `screen` (`stale`: the kept copy, its buttons off) and blocks until it closes.
+    virtual std::optional<AnnouncementAction> announcementInbox(AnnouncementScreen screen, bool stale)
+    {
+        (void)stale;
+        screen.close();
+        return std::nullopt;
+    }
 };
 
 /// How the player signs in with Krtuworks ID, chosen by the engine layer from the platform.
@@ -331,6 +347,14 @@ public:
     /// not for another player than the one who was playing, not while bug reports are off. Blocks until answered:
     /// not for a game's main thread. The form comes back with the waiting sentence while 20 reports wait on the device.
     UiCrashOutcome askAfterCrash();
+
+    /// The launch window, at the main menu of a cold launch or at a natural pause: nothing when there is no page (gate
+    /// screens, offline, the module off, a launch read slower than 3 seconds, every page already offered in this launch)
+    /// or the host does not draw it. Blocks until the window closes: the action of the pressed button (an https address
+    /// is for the host to open in the browser; a deeplink is the game's to follow), or nothing.
+    std::optional<AnnouncementAction> showAnnouncements();
+    /// The "Announcements" section from the game's menu (offline: the kept copy, marked as possibly out of date).
+    std::optional<AnnouncementAction> showAnnouncementInbox();
 
     /// The game's sentence for `key`, else the English one, with `{name}` filled from `vars`.
     std::string t(const std::string& key, const std::map<std::string, std::string>& vars = {}) const;

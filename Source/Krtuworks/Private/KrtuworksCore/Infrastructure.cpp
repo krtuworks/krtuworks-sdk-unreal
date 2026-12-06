@@ -475,11 +475,17 @@ std::int64_t Clock::serverNowMs() const
     return nowMs() + (offsetKnown_.load() ? offsetMs_.load() : 0);
 }
 
-void Clock::noteServerTime(const std::optional<std::string>& value)
+void Clock::noteServerTime(const std::optional<std::string>& value, std::optional<std::int64_t> sentAt)
 {
     if (!value || value->empty()) return;
     const auto at = parseTimeMs(*value);
     if (!at) return;
+    std::lock_guard<std::mutex> lock(offsetMutex_);
+    if (sentAt)
+    {
+        if (*sentAt < offsetSentAt_) return;
+        offsetSentAt_ = *sentAt;
+    }
     offsetMs_.store(*at - nowMs());
     offsetKnown_.store(true);
 }
@@ -497,16 +503,17 @@ namespace wire
 Answer send(HttpTransport& http, Clock& clock, const HttpCall& call)
 {
     Answer answer;
+    const auto requestSentAt = clock.monotonicMs();
     answer.raw = http.send(call);
     answer.status = answer.raw.status;
-    clock.noteServerTime(answer.raw.header("date"));
+    clock.noteServerTime(answer.raw.header("date"), requestSentAt);
     const auto type = answer.raw.header("content-type").value_or("");
     if (contains(type, "json") && !answer.raw.body.empty())
     {
         auto parsed = Json::parse(answer.raw.body);
         if (parsed && parsed->isObject()) answer.json = std::move(*parsed);
     }
-    if (answer.json) clock.noteServerTime(answer.json->getString("serverTime"));
+    if (answer.json) clock.noteServerTime(answer.json->getString("serverTime"), requestSentAt);
     if (const auto header = answer.raw.header("retry-after"))
     {
         // A date, not a number of seconds: counted from the server's own `Date`, never from the device clock.
@@ -608,6 +615,10 @@ Resolved Resolved::from(const Options& o)
     r.sessions = o.sessions;
     r.positionSampleSeconds = o.positionSampleSeconds;
     r.delay = o.delay ? o.delay : [](std::chrono::milliseconds duration, const CancelToken& cancel) { sleepFor(duration, cancel); };
+    r.pendingFillMaxAgeMs = o.pendingFillMaxAgeMs;
+    r.wallClockMs = o.wallClockMs ? o.wallClockMs : [] {
+        return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    };
     return r;
 }
 

@@ -337,6 +337,121 @@ namespace
 		{
 			return Client.guestDataExport(Arguments.getBool("request").value_or(false));
 		}
+		if (Operation == "economyInventory")
+		{
+			return krtu::toJson(Client.economyInventory());
+		}
+		if (Operation == "economyKeptInventory")
+		{
+			const std::optional<krtu::EconomyInventory> Kept = Client.economyKeptInventory();
+			return krtu::Json::object({{"inventory", Kept ? krtu::toJson(*Kept) : krtu::Json()}});
+		}
+		if (Operation == "economyCatalog")
+		{
+			return krtu::toJson(Client.economyCatalog());
+		}
+		if (Operation == "purchase")
+		{
+			return krtu::toJson(Client.purchase(RequiredString(Arguments, "productKey"), RequiredString(Arguments, "offerId"), OptionalString(Arguments, "language")));
+		}
+		if (Operation == "startPurchase")
+		{
+			return krtu::toJson(Client.startPurchase(RequiredString(Arguments, "productKey"), RequiredString(Arguments, "offerId"), RequiredString(Arguments, "requestId"),
+				OptionalString(Arguments, "language")));
+		}
+		if (Operation == "sendAuthorization")
+		{
+			const std::optional<bool> Authorized = Arguments.getBool("authorized");
+			if (!Authorized)
+			{
+				throw std::invalid_argument("the arguments need \"authorized\" (true or false)");
+			}
+			return krtu::toJson(Client.sendAuthorization(RequiredString(Arguments, "purchaseId"), RequiredString(Arguments, "steamOrderId"), *Authorized));
+		}
+		if (Operation == "syncPurchase" || Operation == "cancelPurchase" || Operation == "getPurchase")
+		{
+			const std::string Id = RequiredString(Arguments, "purchaseId");
+			return krtu::toJson(Operation == "syncPurchase" ? Client.syncPurchase(Id) : Operation == "cancelPurchase" ? Client.cancelPurchase(Id) : Client.getPurchase(Id));
+		}
+		if (Operation == "purchases")
+		{
+			krtu::Json List = krtu::Json::array();
+			for (const krtu::Purchase& Purchase : Client.purchases(static_cast<int>(Arguments.getInt("limit").value_or(20))))
+			{
+				List.push(krtu::toJson(Purchase));
+			}
+			return krtu::Json::object({{"purchases", List}});
+		}
+		if (Operation == "fillSlot")
+		{
+			const std::optional<std::int64_t> Index = Arguments.getInt("index");
+			if (!Index)
+			{
+				throw std::invalid_argument("the arguments need \"index\" (the slot's number)");
+			}
+			return krtu::toJson(Client.fillSlot(static_cast<int>(*Index), RequiredString(Arguments, "itemKey")));
+		}
+		if (Operation == "announcementsPopup")
+		{
+			return krtu::toJson(Client.announcementsPopup());
+		}
+		if (Operation == "announcementsInbox")
+		{
+			return krtu::toJson(Client.announcementsInbox());
+		}
+		if (Operation == "announcementsUnread")
+		{
+			return krtu::Json::object({{"unreadCount", Client.announcementsUnread()}});
+		}
+		if (Operation == "announcementsCheck")
+		{
+			std::vector<std::pair<std::string, std::string>> Items;
+			const krtu::Json& Asked = Arguments["items"];
+			if (Asked.isArray())
+			{
+				for (const krtu::Json& Item : Asked.items())
+				{
+					Items.emplace_back(RequiredString(Item, "id"), RequiredString(Item, "surface"));
+				}
+			}
+			const std::optional<std::int64_t> Timeout = Arguments.getInt("timeoutMs");
+			krtu::Json List = krtu::Json::array();
+			for (const krtu::AnnouncementCheck& Check : Client.announcementsCheck(Items, Timeout))
+			{
+				List.push(krtu::toJson(Check));
+			}
+			return krtu::Json::object({{"items", List}});
+		}
+		if (Operation == "announcementsMarkOffered" || Operation == "announcementsClose")
+		{
+			std::vector<std::string> Ids;
+			const krtu::Json& Given = Arguments["ids"];
+			if (Given.isArray())
+			{
+				for (const krtu::Json& Id : Given.items())
+				{
+					if (Id.isString()) Ids.push_back(Id.asString());
+				}
+			}
+			if (Operation == "announcementsMarkOffered") Client.announcementsMarkOffered(Ids);
+			else Client.announcementsClose(Ids, OptionalString(Arguments, "surface").value_or("popup"));
+			return krtu::Json::object();
+		}
+		if (Operation == "announcementsMarkSeen")
+		{
+			Client.announcementsMarkSeen(RequiredString(Arguments, "id"), RequiredString(Arguments, "surface"));
+			return krtu::Json::object();
+		}
+		if (Operation == "announcementsClick")
+		{
+			Client.announcementsClick(RequiredString(Arguments, "id"), OptionalString(Arguments, "surface").value_or("popup"));
+			return krtu::Json::object();
+		}
+		if (Operation == "flushAnnouncements")
+		{
+			const krtu::AnnouncementsFlushResult Sent = Client.flushAnnouncements();
+			return krtu::Json::object({{"sent", Sent.sent}, {"stoppedBy", Sent.stoppedBy ? krtu::Json(*Sent.stoppedBy) : krtu::Json()}});
+		}
 		throw std::invalid_argument("\"" + Operation + "\" is not a Krtuworks call");
 	}
 }
@@ -502,6 +617,72 @@ void UKrtuworksEnsurePlayer::Activate()
 		{
 			FinishScreens(Self, Result);
 		}
+	});
+}
+
+UKrtuworksShowAnnouncements* UKrtuworksShowAnnouncements::ShowAnnouncements(const UObject* WorldContextObject)
+{
+	UKrtuworksShowAnnouncements* Node = NewObject<UKrtuworksShowAnnouncements>();
+	Node->Attach(WorldContextObject);
+	return Node;
+}
+
+void UKrtuworksShowAnnouncements::Activate()
+{
+	if (!Subsystem.IsValid() || !Subsystem->IsReady())
+	{
+		OnClosed.Broadcast();
+		SetReadyToDestroy();
+		return;
+	}
+	TWeakObjectPtr<UKrtuworksShowAnnouncements> Self(this);
+	Subsystem->ShowAnnouncements([Self](const TOptional<FKrtuworksAnnouncementAction>& Action) {
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		if (Action.IsSet())
+		{
+			Self->OnPressed.Broadcast(Action.GetValue());
+		}
+		else
+		{
+			Self->OnClosed.Broadcast();
+		}
+		Self->SetReadyToDestroy();
+	});
+}
+
+UKrtuworksShowAnnouncementInbox* UKrtuworksShowAnnouncementInbox::ShowAnnouncementInbox(const UObject* WorldContextObject)
+{
+	UKrtuworksShowAnnouncementInbox* Node = NewObject<UKrtuworksShowAnnouncementInbox>();
+	Node->Attach(WorldContextObject);
+	return Node;
+}
+
+void UKrtuworksShowAnnouncementInbox::Activate()
+{
+	if (!Subsystem.IsValid() || !Subsystem->IsReady())
+	{
+		OnClosed.Broadcast();
+		SetReadyToDestroy();
+		return;
+	}
+	TWeakObjectPtr<UKrtuworksShowAnnouncementInbox> Self(this);
+	Subsystem->ShowAnnouncementInbox([Self](const TOptional<FKrtuworksAnnouncementAction>& Action) {
+		if (!Self.IsValid())
+		{
+			return;
+		}
+		if (Action.IsSet())
+		{
+			Self->OnPressed.Broadcast(Action.GetValue());
+		}
+		else
+		{
+			Self->OnClosed.Broadcast();
+		}
+		Self->SetReadyToDestroy();
 	});
 }
 

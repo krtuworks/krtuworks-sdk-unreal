@@ -551,6 +551,25 @@ struct KRTUWORKS_API FKrtuworksValidationCheck
 	FString Detail;
 };
 
+/**
+ * What the pressed button of an announcement asks for. `Kind` is "url" (an https address, already open in the system
+ * browser) or "deeplink" (the game's own text: the game follows it).
+ */
+USTRUCT(BlueprintType)
+struct KRTUWORKS_API FKrtuworksAnnouncementAction
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Id;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Kind;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Target;
+};
+
 /** What the validator found: this build's setup, then its TEST round against the servers. */
 USTRUCT(BlueprintType)
 struct KRTUWORKS_API FKrtuworksValidationReport

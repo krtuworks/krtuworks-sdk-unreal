@@ -15,8 +15,65 @@ constexpr std::size_t maxIssuedTickets = 16;
 }
 
 SteamAchievementSync::SteamAchievementSync(std::unique_ptr<SteamBackend> steam, std::chrono::milliseconds ticketWait)
-    : steam_(std::move(steam)), ticketWait_(ticketWait)
+    : steam_(std::move(steam)), ticketWait_(ticketWait), now_([] { return std::chrono::steady_clock::now(); })
 {
+}
+
+void SteamAchievementSync::setClockForTests(std::function<std::chrono::steady_clock::time_point()> now)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    now_ = std::move(now);
+}
+
+void SteamAchievementSync::pruneAuthorizations()
+{
+    const auto now = now_();
+    for (auto it = authorizations_.begin(); it != authorizations_.end();)
+        it = now - it->second.at > authorizationKept ? authorizations_.erase(it) : std::next(it);
+}
+
+void SteamAchievementSync::onMicroTxnAuthorization(std::uint32_t appId, std::uint64_t orderId, bool authorized)
+{
+    if (appId == 0 || appId != steam_->appId()) return;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pruneAuthorizations();
+        authorizations_[orderId] = Authorization{authorized, now_(), ++authorizationSeq_};
+        while (authorizations_.size() > authorizationsKept)
+        {
+            const auto oldest = std::min_element(authorizations_.begin(), authorizations_.end(), [](const auto& a, const auto& b) { return a.second.seq < b.second.seq; });
+            authorizations_.erase(oldest);
+        }
+    }
+    arrived_.notify_all();
+}
+
+bool SteamAchievementSync::canSell()
+{
+    return steam_->appId() != 0;
+}
+
+std::optional<bool> SteamAchievementSync::waitAuthorization(const std::string& orderId, std::chrono::milliseconds wait, const CancelToken& cancel)
+{
+    if (orderId.empty() || orderId.size() > 20 || !std::all_of(orderId.begin(), orderId.end(), [](char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
+    std::uint64_t order = 0;
+    for (const char c : orderId)
+    {
+        if (order > (std::numeric_limits<std::uint64_t>::max() - static_cast<std::uint64_t>(c - '0')) / 10) return std::nullopt;
+        order = order * 10 + static_cast<std::uint64_t>(c - '0');
+    }
+    const auto until = std::chrono::steady_clock::now() + wait;
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (true)
+    {
+        pruneAuthorizations();
+        const auto found = authorizations_.find(order);
+        if (found != authorizations_.end()) return found->second.authorized;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= until || cancel.cancelled()) return std::nullopt;
+        // A slice at a time, so a cancelled wait ends soon.
+        arrived_.wait_for(lock, (std::min)(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), std::chrono::milliseconds(100)));
+    }
 }
 
 std::optional<std::string> SteamAchievementSync::webApiTicket()

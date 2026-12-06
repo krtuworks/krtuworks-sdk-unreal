@@ -51,7 +51,8 @@ Answer Api::open(const std::string& path, const PlayerCall& call)
 
 Answer Api::player(const std::string& path, const PlayerCall& call)
 {
-    const auto generation = identity_.generation();
+    const auto generation = call.expectGeneration.value_or(identity_.generation());
+    if (identity_.generation() != generation) throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
     std::string owner;
     if (call.owner)
     {
@@ -112,7 +113,8 @@ Answer Api::attempt(const std::string& path, const PlayerCall& call, bool forceR
         err.asAuthLayer();
         throw;
     }
-    if (credentials.subject != owner) throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
+    if (credentials.subject != owner || (call.expectGeneration && identity_.generation() != *call.expectGeneration))
+        throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
     HttpCall request;
     request.method = call.method;
     request.url = url(path, call.query);

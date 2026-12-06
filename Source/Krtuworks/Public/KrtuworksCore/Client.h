@@ -249,6 +249,87 @@ public:
     /// an unknown key and for an app that is not a game.
     bool ownsDlc(const std::string& key);
 
+    // ── Economy ──────────────────────────────────────────────────────────
+
+    /// `GET /v1/me/economy`: the player's slots, waiting abilities, wallets (balances as decimal text: show them as they are,
+    /// never do arithmetic on them), what they own and the season. Kept on this device for offline showing.
+    EconomyInventory economyInventory();
+    /// The copy of the inventory kept on this device (`stale` true: for showing only), or nothing when there is none for this player.
+    std::optional<EconomyInventory> economyKeptInventory();
+    /// Called with the inventory each time a server answer replaced the copy kept on this device (from the SDK's thread,
+    /// as a call of the player it is for).
+    void setEconomyChangedHandler(std::function<void(const EconomyInventory&)> handler);
+    /// `GET /v1/me/economy/catalog`: every product with its contents and, for a linked Steam session, the offer for the
+    /// player's wallet; without one every product says why it has no offer (`unavailable`).
+    EconomyCatalog economyCatalog();
+    /// The whole real-money purchase on Steam: opens it, waits for the overlay's answer, sends it, and follows a processing
+    /// purchase for a minute. Ends with the purchase's final status, or PENDING when the result is not known yet (the next
+    /// launch settles it, purchases() reads it). `offer_changed` comes back with the new offer in the error's details and
+    /// is not tried again. One flow per player at a time: a second call while one runs throws `purchase_in_progress`
+    /// without asking the server. When the player changes during the flow it throws `context_changed` and Steam's answer
+    /// is not sent with another sign-in. Blocks for as long as Steam's overlay is open: call it off the game thread.
+    PurchaseResult purchase(const std::string& productKey, const std::string& offerId, const std::optional<std::string>& language = std::nullopt);
+    /// `POST /v1/me/economy/purchases`: opens a purchase (the same `requestId` answers the same purchase).
+    Purchase startPurchase(const std::string& productKey, const std::string& offerId, const std::string& requestId, const std::optional<std::string>& language = std::nullopt);
+    /// The Steam overlay's answer (MicroTxnAuthorizationResponse_t) for a purchase.
+    Purchase sendAuthorization(const std::string& purchaseId, const std::string& steamOrderId, bool authorized);
+    /// The server asks Steam and settles the purchase.
+    Purchase syncPurchase(const std::string& purchaseId);
+    /// The server asks Steam first; a purchase the player approved completes instead of being cancelled.
+    Purchase cancelPurchase(const std::string& purchaseId);
+    /// One purchase of the player (the server does not ask Steam for it).
+    Purchase getPurchase(const std::string& purchaseId);
+    /// The player's purchases, newest first (`limit` 1-50).
+    std::vector<Purchase> purchases(int limit = 20);
+    /// Buys an ability with tokens into the empty slot `index` (the number the player sees), for the slot version the last
+    /// inventory read showed (read first when this player has none kept). A slot version is filled once: a repeat of a
+    /// fill whose answer was lost is answered `replayed` and charged nothing. `slot_version_stale` reads the inventory
+    /// again before it is thrown. std::invalid_argument for a slot the inventory does not have.
+    SlotFillResult fillSlot(int index, const std::string& itemKey);
+    /// Blocks until this launch's settling of unfinished purchases has run (tests and tools; a game does not need it).
+    void waitPurchaseRecovery();
+
+    // ── Announcements ────────────────────────────────────────────────────
+
+    /// The window's pages for now, in order; none means no window. The first call of the launch takes the launch's own read
+    /// if it came within 3 seconds (it is waited for up to then): a later answer opens nothing at the main menu. Every
+    /// later call is a new read (a natural pause: back to the main menu), with only announcements that were not a page yet
+    /// in this launch. Empty while a gate screen is up, offline (the window never comes from the copy), with the module
+    /// off, and for an announcement whose close waits to be sent.
+    AnnouncementPopup announcementsPopup();
+    /// The "Announcements" section: at most the inbox size, newest first, closed ones included, revalidated with the kept
+    /// ETag. Without an answer the kept copy comes back `stale` (its buttons do not work), less what passed its own end,
+    /// and nothing once the copy is older than `offlineDays`.
+    AnnouncementInbox announcementsInbox();
+    /// The unread announcements of the "Announcements" section (0 while the module is off or nobody plays).
+    int announcementsUnread();
+    /// Called with the badge each time it changes (on the SDK's thread).
+    void setAnnouncementsChangedHandler(std::function<void(int)> handler);
+    /// The shared settings in force (a larger settingsVersion only).
+    AnnouncementSettings announcementSettings();
+    /// Asks the server about announcements on screen by id, each `(id, surface)` on its own surface's rule; what was not
+    /// answered within `timeoutMs` is left out.
+    std::vector<AnnouncementCheck> announcementsCheck(const std::vector<std::pair<std::string, std::string>>& items, std::optional<std::int64_t> timeoutMs = std::nullopt);
+    /// The window opened with these pages: each enters this device's record (no page again here within its repeat time)
+    /// and an `offered` event is queued. A page is not seen by being offered.
+    void announcementsMarkOffered(const std::vector<std::string>& ids);
+    /// The player looked at one page of the window (`popup`, once per page and window) or opened one announcement in the
+    /// "Announcements" section (`inbox`: it is read, and it never pops up again).
+    void announcementsMarkSeen(const std::string& id, const std::string& surface);
+    /// The player pressed the announcement's button (after a check said it is still there). The window then closes.
+    void announcementsClick(const std::string& id, const std::string& surface = "popup");
+    /// The window closed (any way): the pages the player looked at in it never pop up again for them; pages never looked
+    /// at are not closed.
+    void announcementsClose(const std::vector<std::string>& ids, const std::string& surface = "popup");
+    /// Opens the window on `pages` (one window, its pages a carousel): the pages are offered, the first one seen (unless
+    /// `markFirstSeen` is false: the ready-made screens pass false and call `show(id)` when the first page is drawn, so a page that
+    /// never reached the screen is never seen), and the screen checks them while it is open.
+    AnnouncementScreen openAnnouncementWindow(const std::vector<AnnouncementItem>& pages, bool markFirstSeen = true);
+    /// Opens the "Announcements" section on `items` (an announcementsInbox() answer; `stale` for its kept copy).
+    AnnouncementScreen openAnnouncementInbox(const std::vector<AnnouncementItem>& items, bool stale = false);
+    /// Sends the queued announcement events now (flush() sends them with the rest).
+    AnnouncementsFlushResult flushAnnouncements();
+
     // ── Rich presence ────────────────────────────────────────────────────
 
     /// Tells the platform (Steam) what the player is doing: `key` is one of the states the app declared on the

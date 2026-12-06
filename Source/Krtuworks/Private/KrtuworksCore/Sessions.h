@@ -25,6 +25,9 @@ public:
     /// The session of the player who plays now, if one is open.
     std::optional<SessionInfo> session() const;
     bool foreground() const;
+    /// This launch's session id as the server will know it, made now when no session has opened yet (the open then
+    /// sends the same id), so a read can name the session before it exists. Nothing without a player.
+    std::optional<std::string> reference();
     /// Seconds in use in this launch (foreground only).
     std::int64_t activeSeconds() const;
     /// Seconds in use since the current session began (foreground only): what the session reports. A session

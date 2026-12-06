@@ -28,6 +28,9 @@ struct PlayerCall
     /// The player the call is made for (a queue's owner, a stored save's). Default: whoever plays when the call
     /// starts. The call goes only with that player's token; with any other it is not sent.
     std::optional<std::string> owner;
+    /// The sign-in the call belongs to (Identity::generation() when a longer flow began): checked before anything is sent
+    /// and when the answer comes, so a flow never goes on with a later sign-in of the same player.
+    std::optional<int> expectGeneration;
 };
 
 /// How long a queue waits after `err` before its next send: the server's Retry-After; else a failure that only a

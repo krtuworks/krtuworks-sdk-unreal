@@ -482,6 +482,7 @@ void UKrtuworksSubsystem::BuildUi()
 	{
 		UiLook = std::make_shared<FKrtuworksUiLook>();
 		UiLook->Theme = Settings.Theme;
+		UiLook->Scale = Settings.UiScale;
 		for (const TPair<FName, FText>& Override : Settings.TextOverrides)
 		{
 			UiLook->Texts[ToStd(Override.Key.ToString())] = ToStd(Override.Value.ToString());
@@ -565,6 +566,58 @@ bool UKrtuworksSubsystem::IsSignInOffered() const
 std::shared_ptr<krtu::UiController> UKrtuworksSubsystem::GetUi() const
 {
 	return UiSlot ? UiSlot->Get() : nullptr;
+}
+
+void UKrtuworksSubsystem::ShowAnnouncements(TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone)
+{
+	ShowAnnouncementScreen(false, MoveTemp(OnDone));
+}
+
+void UKrtuworksSubsystem::ShowAnnouncementInbox(TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone)
+{
+	ShowAnnouncementScreen(true, MoveTemp(OnDone));
+}
+
+void UKrtuworksSubsystem::ShowAnnouncementScreen(bool bInbox, TFunction<void(const TOptional<FKrtuworksAnnouncementAction>&)> OnDone)
+{
+	const std::shared_ptr<krtu::UiController> Ui = UiSlot ? UiSlot->Get() : nullptr;
+	if (!Ui)
+	{
+		OnDone(TOptional<FKrtuworksAnnouncementAction>());
+		return;
+	}
+	// The screen waits for the player to close it: a thread of its own, the answer on the game thread.
+	Async(EAsyncExecution::Thread, [Ui, bInbox, OnDone = MoveTemp(OnDone)]() mutable {
+		std::optional<krtu::AnnouncementAction> Action;
+		try
+		{
+			Action = bInbox ? Ui->showAnnouncementInbox() : Ui->showAnnouncements();
+		}
+		catch (const std::exception& Failure)
+		{
+			UE_LOG(LogKrtuworks, Warning, TEXT("Krtuworks: the announcements stopped: %s"), *ToFString(Failure.what()));
+		}
+		AsyncTask(ENamedThreads::GameThread, [Action, OnDone = MoveTemp(OnDone)]() {
+			TOptional<FKrtuworksAnnouncementAction> Result;
+			if (Action)
+			{
+				FKrtuworksAnnouncementAction Made;
+				Made.Id = ToFString(Action->id);
+				Made.Kind = ToFString(Action->kind);
+				Made.Target = ToFString(Action->target);
+				Result.Emplace(Made);
+			}
+			OnDone(Result);
+		});
+	});
+}
+
+void UKrtuworksSubsystem::SetUiScale(float Scale)
+{
+	if (UiLook)
+	{
+		UiLook->Scale = Scale;
+	}
 }
 
 void UKrtuworksSubsystem::SetUiTheme(const FKrtuworksUiTheme& Theme)

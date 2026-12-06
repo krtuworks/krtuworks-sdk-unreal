@@ -869,6 +869,39 @@ void UiController::remind()
     if (host_->remind() == UiReminderAnswer::Link) signIn();
 }
 
+// ── Announcements ───────────────────────────────────────────────────────
+
+std::optional<AnnouncementAction> UiController::showAnnouncements()
+{
+    if (!host_->drawsAnnouncements() || !client_->player()) return std::nullopt;
+    AnnouncementPopup popup;
+    try
+    {
+        popup = client_->announcementsPopup();
+    }
+    catch (const Error&)
+    {
+        return std::nullopt;
+    }
+    if (popup.pages.empty()) return std::nullopt;
+    return host_->announcements(client_->openAnnouncementWindow(popup.pages, false));
+}
+
+std::optional<AnnouncementAction> UiController::showAnnouncementInbox()
+{
+    if (!host_->drawsAnnouncements() || !client_->player()) return std::nullopt;
+    AnnouncementInbox inbox;
+    try
+    {
+        inbox = client_->announcementsInbox();
+    }
+    catch (const Error&)
+    {
+        return std::nullopt;
+    }
+    return host_->announcementInbox(client_->openAnnouncementInbox(inbox.items, inbox.stale), inbox.stale);
+}
+
 // ── The question after a crash ──────────────────────────────────────────
 
 UiCrashOutcome UiController::askAfterCrash()

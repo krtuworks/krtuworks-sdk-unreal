@@ -182,13 +182,17 @@ public:
     std::int64_t monotonicMs() const;
     std::optional<std::int64_t> serverOffsetMs() const;
     std::int64_t serverNowMs() const;
-    void noteServerTime(const std::optional<std::string>& value);
+    /// `sentAt` is `monotonicMs()` when the request was sent: an answer to a request sent before the one the offset came
+    /// from is older news (it was held on the way) and leaves the offset as it is.
+    void noteServerTime(const std::optional<std::string>& value, std::optional<std::int64_t> sentAt = std::nullopt);
 
 private:
     std::string launchId_;
     std::chrono::steady_clock::time_point started_;
     std::atomic<bool> offsetKnown_{false};
     std::atomic<std::int64_t> offsetMs_{0};
+    std::mutex offsetMutex_;
+    std::int64_t offsetSentAt_ = 0;
 };
 
 // ── The wire ────────────────────────────────────────────────────────────
@@ -240,6 +244,8 @@ struct Resolved
     bool sessions = true;
     int positionSampleSeconds = 10;
     std::function<void(std::chrono::milliseconds, const CancelToken&)> delay;
+    std::function<std::int64_t()> wallClockMs;
+    std::int64_t pendingFillMaxAgeMs = 600000;
 
     static constexpr const char* devResource = "https://dev.krtuworks.com";
     static constexpr const char* playerScope = "openid offline_access profile app:player";

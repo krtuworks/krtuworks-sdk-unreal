@@ -76,7 +76,7 @@ TSharedRef<SWidget> SKrtuworksScreen::Hints() const
 	const auto Hint = [&](const char* Glyph, const char* Label) -> TSharedRef<SWidget> {
 		return SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))[KrtuworksParts::Pad(Theme, Look->Text(Glyph))]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[KrtuworksParts::Text(Theme, Look->Text(Label), 12, Theme.Muted)];
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[KrtuworksParts::Text(Theme, Look->Text(Label), 14, Theme.Muted)];
 	};
 	return SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 16.0f, 0.0f))[Hint("hint.selectButton", "hint.select")]
@@ -252,7 +252,7 @@ void SKrtuworksScreen::Build()
 			}
 			Line(ToFString(Save.when));
 			Line(ToFString(Save.size));
-			Inside->AddSlot().AutoHeight()[KrtuworksParts::Text(Theme, Meta, 12, Theme.Muted)];
+			Inside->AddSlot().AutoHeight()[KrtuworksParts::Text(Theme, Meta, 14, Theme.Muted)];
 			const TSharedRef<SKrtuworksChoice> Card = SNew(SKrtuworksChoice)
 														  .Theme(Theme)
 														  .Card(true)
@@ -310,7 +310,7 @@ void SKrtuworksScreen::Build()
 													.Initial(ToFString(Screen.crashText))
 													.Hint(bPad ? Say("crash.type", {{"button", krtu::textFor(Look->Texts, "hint.selectButton")}}) : Say("crash.placeholder"));
 		Add(Note, 10.0f);
-		Add(KrtuworksParts::Text(Theme, Say("crash.note"), 12, Theme.Muted), 14.0f);
+		Add(KrtuworksParts::Text(Theme, Say("crash.note"), 14, Theme.Muted), 14.0f);
 		const TSharedRef<SKrtuworksButton> SendButton = SNew(SKrtuworksButton)
 															.Theme(Theme)
 															.Label(Say("crash.send"))
@@ -351,7 +351,7 @@ void SKrtuworksScreen::Build()
 			Left->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 16.0f))
 				[SNew(STextBlock)
 						.Text_Lambda([Held = Look, ExpiresAt]() { return FText::FromString(Held->Text("device.waiting", {{"time", krtu::countdown(ExpiresAt - UnixMillisecondsNow())}})); })
-						.Font(KrtuworksParts::Font(Theme, 13))
+						.Font(KrtuworksParts::Font(Theme, 14))
 						.ColorAndOpacity(FSlateColor(Theme.Muted))];
 		}
 		Left->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))[Button(Say("device.newCode"), !Screen.expired, krtu::UiAnswerKind::NewCode, &InitialFocus)];
@@ -375,12 +375,13 @@ void SKrtuworksScreen::Build()
 
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 	const TSharedRef<FSlateBrush> CardBrush = MakeShared<FSlateBrush>(KrtuworksParts::Rounded(Theme.Surface, Theme.Radius, Theme.Line, 1.0f));
-	ChildSlot[SNew(SBorder)
+	ChildSlot[SNew(SKrtuworksScaled).Look(Look)
+		[SNew(SBorder)
 			.BorderImage(White)
 			.BorderBackgroundColor(Theme.Backdrop)
 			.Padding(FMargin(16.0f))
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Center)[SNew(SBox).WidthOverride(bWide ? 560.0f : 420.0f)
 				[SNew(SScrollBox)
-					+ SScrollBox::Slot()[SNew(SBorder).BorderImage_Lambda([CardBrush]() { return &*CardBrush; }).Padding(FMargin(22.0f))[Column]]]]];
+					+ SScrollBox::Slot()[SNew(SBorder).BorderImage_Lambda([CardBrush]() { return &*CardBrush; }).Padding(FMargin(22.0f))[Column]]]]]];
 }

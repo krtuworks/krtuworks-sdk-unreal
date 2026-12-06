@@ -79,13 +79,16 @@ public:
     virtual bool setRichPresence(const std::string& key, const std::string& value) = 0;
     /// `SteamFriends()->ClearRichPresence()`; nothing when `SteamFriends()` is null.
     virtual void clearRichPresence() = 0;
+    /// `SteamUtils()->GetAppID()`: the game's own AppID (a purchase answer for another app is dropped). 0 (the default) means
+    /// unknown: real-money purchases are then not offered.
+    virtual std::uint32_t appId() { return 0; }
 };
 
 /// The Steam half of PlatformServices, PlatformStats, PlatformCloud, PlatformPresence and PlatformOwnership over a SteamBackend: the
 /// web API ticket for the `krtuworks-id` identity (the Steam guest and every session's licence check), the
 /// achievements, the user stats Steam holds, the Steam Cloud files, the rich presence keys and the Steam client's own
-/// ownership answer for a DLC.
-class KRTU_API SteamAchievementSync : public PlatformServices, public PlatformStats, public PlatformCloud, public PlatformPresence, public PlatformOwnership
+/// ownership answer for a DLC and the overlay's answers to real-money purchases.
+class KRTU_API SteamAchievementSync : public PlatformServices, public PlatformStats, public PlatformCloud, public PlatformPresence, public PlatformOwnership, public PlatformPurchases
 {
 public:
     /// How long a ticket's answer is waited for.
@@ -106,6 +109,18 @@ public:
     PlatformCloud* cloud() override { return this; }
     PlatformPresence* presence() override { return this; }
     PlatformOwnership* ownership() override { return this; }
+    PlatformPurchases* purchases() override { return this; }
+    /// A purchase answer is kept this long, and this many at most (the oldest goes first).
+    static constexpr std::chrono::minutes authorizationKept{15};
+    static constexpr std::size_t authorizationsKept = 16;
+    /// The overlay's answer to a purchase (`MicroTxnAuthorizationResponse_t`): kept for authorizationKept and handed to whoever
+    /// waits for that order, now or later. An answer for another AppID is dropped. Any thread.
+    void onMicroTxnAuthorization(std::uint32_t appId, std::uint64_t orderId, bool authorized);
+    std::optional<bool> waitAuthorization(const std::string& orderId, std::chrono::milliseconds wait, const CancelToken& cancel) override;
+    /// The backend names the game's AppID, so the overlay's answers can be told apart.
+    bool canSell() override;
+    /// The time the answers are kept by (never set back); the tests move it.
+    void setClockForTests(std::function<std::chrono::steady_clock::time_point()> now);
 
     std::optional<double> getStat(const std::string& platformId, const std::string& type) override;
     /// The value is the platform's already (an INT within 32 bits, a FLOAT in single precision). A set is not
@@ -144,5 +159,16 @@ private:
     std::set<std::string> presenceKeys_;
     /// The newest tickets given out (hex and Steam's handle), so one that was never sent can be cancelled.
     std::deque<std::pair<std::string, std::uint32_t>> issued_;
+    struct Authorization
+    {
+        bool authorized = false;
+        std::chrono::steady_clock::time_point at;
+        std::uint64_t seq = 0;
+    };
+    /// The purchase answers heard, by order id.
+    std::map<std::uint64_t, Authorization> authorizations_;
+    std::uint64_t authorizationSeq_ = 0;
+    std::function<std::chrono::steady_clock::time_point()> now_;
+    void pruneAuthorizations();
 };
 }  // namespace krtu

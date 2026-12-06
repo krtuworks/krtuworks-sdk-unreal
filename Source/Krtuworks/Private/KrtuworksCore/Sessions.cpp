@@ -36,6 +36,18 @@ std::optional<SessionInfo> SessionKeeper::session() const
     return std::nullopt;
 }
 
+std::optional<std::string> SessionKeeper::reference()
+{
+    if (!subject_()) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!clientSessionId_)
+    {
+        clientSessionId_ = uuidV4();
+        sessionBaseMs_ = launchActiveMsLocked();
+    }
+    return clientSessionId_;
+}
+
 bool SessionKeeper::foreground() const
 {
     std::lock_guard<std::mutex> lock(mutex_);

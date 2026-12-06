@@ -17,10 +17,22 @@ namespace
 	constexpr int32 MaxSide = 2048;
 }
 
-TSharedRef<FKrtuworksRemoteImage> FKrtuworksRemoteImage::Load(const FString& Url, TFunction<void()> OnLoaded)
+TSharedRef<FKrtuworksRemoteImage> FKrtuworksRemoteImage::Load(const FString& Url, TFunction<void()> OnLoaded, TFunction<void()> OnFailed)
 {
 	const TSharedRef<FKrtuworksRemoteImage> Image = MakeShared<FKrtuworksRemoteImage>();
-	Image->Start(Url, MoveTemp(OnLoaded));
+	Image->Start(Url, MoveTemp(OnLoaded), MoveTemp(OnFailed));
+	return Image;
+}
+
+TSharedRef<FKrtuworksRemoteImage> FKrtuworksRemoteImage::FromBgra(const TArray<uint8>& Pixels, int32 Width, int32 Height)
+{
+	const TSharedRef<FKrtuworksRemoteImage> Image = MakeShared<FKrtuworksRemoteImage>();
+	if (Width > 0 && Height > 0 && Pixels.Num() == Width * Height * 4)
+	{
+		TArray64<uint8> Raw;
+		Raw.Append(Pixels.GetData(), Pixels.Num());
+		Image->Adopt(Raw, Width, Height);
+	}
 	return Image;
 }
 
@@ -39,10 +51,14 @@ FString FKrtuworksRemoteImage::GetReferencerName() const
 	return TEXT("FKrtuworksRemoteImage");
 }
 
-void FKrtuworksRemoteImage::Start(const FString& Url, TFunction<void()> OnLoaded)
+void FKrtuworksRemoteImage::Start(const FString& Url, TFunction<void()> OnLoaded, TFunction<void()> OnFailed)
 {
 	if (!Url.StartsWith(TEXT("https://")))
 	{
+		if (OnFailed)
+		{
+			OnFailed();
+		}
 		return;
 	}
 	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Request = FHttpModule::Get().CreateRequest();
@@ -50,16 +66,26 @@ void FKrtuworksRemoteImage::Start(const FString& Url, TFunction<void()> OnLoaded
 	Request->SetVerb(TEXT("GET"));
 	Request->SetTimeout(15.0f);
 	TWeakPtr<FKrtuworksRemoteImage> Weak = AsShared();
-	Request->OnProcessRequestComplete().BindLambda([Weak, OnLoaded = MoveTemp(OnLoaded)](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected) {
+	Request->OnProcessRequestComplete().BindLambda([Weak, OnLoaded = MoveTemp(OnLoaded), OnFailed = MoveTemp(OnFailed)](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected) {
 		const TSharedPtr<FKrtuworksRemoteImage> Self = Weak.Pin();
-		if (!Self.IsValid() || !bConnected || !Response.IsValid() || Response->GetResponseCode() != 200)
+		if (!Self.IsValid())
 		{
 			return;
 		}
-		Self->Decode(Response->GetContent());
-		if (Self->bLoaded && OnLoaded)
+		if (bConnected && Response.IsValid() && Response->GetResponseCode() == 200)
 		{
-			OnLoaded();
+			Self->Decode(Response->GetContent());
+		}
+		if (Self->bLoaded)
+		{
+			if (OnLoaded)
+			{
+				OnLoaded();
+			}
+		}
+		else if (OnFailed)
+		{
+			OnFailed();
 		}
 	});
 	Request->ProcessRequest();
@@ -81,6 +107,11 @@ void FKrtuworksRemoteImage::Decode(const TArray<uint8>& Bytes)
 	}
 	const int32 Width = Wrapper->GetWidth();
 	const int32 Height = Wrapper->GetHeight();
+	Adopt(Raw, Width, Height);
+}
+
+void FKrtuworksRemoteImage::Adopt(const TArray64<uint8>& Raw, int32 Width, int32 Height)
+{
 	if (Width <= 0 || Height <= 0 || Width > MaxSide || Height > MaxSide || Raw.Num() != static_cast<int64>(Width) * Height * 4)
 	{
 		return;

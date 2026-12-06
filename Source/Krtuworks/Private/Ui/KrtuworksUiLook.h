@@ -23,6 +23,8 @@ struct FKrtuworksUiLook
 	krtu::UiTexts Texts;
 	/** The "A Select  B Back" row. */
 	bool bControllerHints = false;
+	/** The game's UI scale: 1 = the 1280x800 design size. Never draws the smallest text under 17 px at that size, see KrtuworksUiScale.h. */
+	float Scale = 1.0f;
 
 	/** The sentence for `Key` (the game's, else the English one) with `{name}` filled from `Vars`. */
 	FString Text(const char* Key, const std::map<std::string, std::string>& Vars = {}) const

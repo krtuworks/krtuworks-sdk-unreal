@@ -25,6 +25,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksPresenceVisibleReady, boo
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksBytesReady, const TArray<uint8>&, Bytes);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksBugReported, const FString&, ReportId);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksBugReportsReady, const TArray<FKrtuworksBugReport>&, Reports);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksAnnouncementPressed, const FKrtuworksAnnouncementAction&, Action);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksValidated, const FKrtuworksValidationReport&, Report);
 
 /** What every Krtuworks node shares: the subsystem it works through and the failure pin. */
@@ -122,6 +123,54 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Screens", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject", DisplayName = "Ensure Player"))
 	static UKrtuworksEnsurePlayer* EnsurePlayer(const UObject* WorldContextObject);
+
+	virtual void Activate() override;
+};
+
+/** The ready-made announcement window, shown at the main menu of a cold launch or at a natural pause. */
+UCLASS()
+class KRTUWORKS_API UKrtuworksShowAnnouncements : public UKrtuworksNode
+{
+	GENERATED_BODY()
+
+public:
+	/** The player pressed the button of a page. An https address is already open in the browser; a deep link is the game's to follow. */
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksAnnouncementPressed OnPressed;
+
+	/** The window was closed, or there was nothing to show (no page, offline, every page already offered in this launch). */
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksDone OnClosed;
+
+	/**
+	 * Shows the launch window with the SDK's own screen: a carousel of the announcements the studio published, each
+	 * with its one button. Call it at the main menu after the player is known. Colours, corners and font are in Project
+	 * Settings > Plugins > Krtuworks SDK.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Screens", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject", DisplayName = "Show Announcements"))
+	static UKrtuworksShowAnnouncements* ShowAnnouncements(const UObject* WorldContextObject);
+
+	virtual void Activate() override;
+};
+
+/** The ready-made "Announcements" section, for the game's menu. */
+UCLASS()
+class KRTUWORKS_API UKrtuworksShowAnnouncementInbox : public UKrtuworksNode
+{
+	GENERATED_BODY()
+
+public:
+	/** The player pressed the button of an announcement. An https address is already open in the browser; a deep link is the game's to follow. */
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksAnnouncementPressed OnPressed;
+
+	/** The section was closed. */
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksDone OnClosed;
+
+	/** Shows the "Announcements" section: the list, one announcement read in full. Offline it shows the kept copy, marked as possibly out of date. */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Screens", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject", DisplayName = "Show Announcement Inbox"))
+	static UKrtuworksShowAnnouncementInbox* ShowAnnouncementInbox(const UObject* WorldContextObject);
 
 	virtual void Activate() override;
 };
@@ -541,7 +590,13 @@ public:
  * slots now; a copy waiting for the player's choice comes through OnPlatformSaveConflict) · requestGuestDeletion · cancelGuestDeletion ·
  * reportCrash {type?, message?, handled?} (a crash the game caught, no picture; answers {reportId}, null when nothing was kept) ·
  * myCrashes (answers {issues}) · crashedLastTime (answers {crashedLastTime}, null after a clean end) · guestDataExport {request?} · reportAvatar {subject, reason, note?} (another player's profile picture:
- * SEXUAL, HATE, VIOLENCE, IMPERSONATION, SPAM or OTHER; answers {already}).
+ * SEXUAL, HATE, VIOLENCE, IMPERSONATION, SPAM or OTHER; answers {already}) · economyInventory (the slots, waiting abilities, wallets with
+ * balances as decimal text, what the player owns, the season) · economyKeptInventory (answers {inventory}, the copy kept on the device, null
+ * when there is none) · economyCatalog · purchase {productKey, offerId, language?} (the whole Steam purchase with the overlay; answers
+ * {outcome, purchase}: a final status or PENDING) · startPurchase {productKey, offerId, requestId, language?} · sendAuthorization {purchaseId,
+ * steamOrderId, authorized} · syncPurchase {purchaseId} · cancelPurchase {purchaseId} · getPurchase {purchaseId} · purchases {limit?}
+ * (answers {purchases}) · fillSlot {index, itemKey} (tokens into an empty slot; answers {slot, wallet, instanceId, replayed}). A purchase
+ * whose status is NOT_COMPLETED carries supportUrl: show the player that link.
  */
 UCLASS()
 class KRTUWORKS_API UKrtuworksCall : public UKrtuworksNode

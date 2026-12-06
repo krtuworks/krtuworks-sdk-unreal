@@ -14,10 +14,12 @@
 #include <thread>
 #include <utility>
 
+#include "Announcements.h"
 #include "Api.h"
 #include "Bugs.h"
 #include "CloudMirror.h"
 #include "Crashes.h"
+#include "Economy.h"
 #include "Events.h"
 #include "Files.h"
 #include "Identity.h"
@@ -93,6 +95,10 @@ struct Client::Impl
               [this] { return sessions.sessionActiveSeconds(); }, [this](const std::string& line) { bugs.log(line); }),
           positions(options.positionSampleSeconds),
           licences(options, api, *store, ownershipPlatform(), [this] { return subject(); }),
+          economy(
+              options, api, *store, identity, [this](bool open) { return sessionIdFor(open); }, [this](const std::string& module) { return config.moduleOn(module); },
+              purchasesPlatform(), economyStop),
+          announcements(options, api, *store, clock, announcementDeps()),
           backgroundLoop(o.backgroundLoop),
           started(std::chrono::steady_clock::now())
     {
@@ -109,6 +115,33 @@ struct Client::Impl
     {
         if (!http) throw std::invalid_argument("http is the engine's HTTP transport");
         return http.get();
+    }
+
+    /// What the announcements read from the client.
+    Announcements::Deps announcementDeps()
+    {
+        Announcements::Deps deps;
+        deps.subject = [this] { return subject(); };
+        deps.session = [this]() -> std::optional<std::string> { return sessionsWanted() ? sessions.reference() : std::nullopt; };
+        deps.gateClosed = [this] { return gateClosed(); };
+        deps.moduleInConfig = [this] { return config.moduleOn("announcements"); };
+        deps.consent = [this]() -> std::pair<bool, std::optional<std::int64_t>> {
+            std::lock_guard<std::mutex> lock(optOutMutex);
+            if (!consentKnown) return {false, std::nullopt};
+            return {!optedOut.load(), consentVersion};
+        };
+        deps.sendSoon = [this] { scheduleFlush(); };
+        deps.log = [this](const std::string& line) { bugs.log(line); };
+        return deps;
+    }
+
+    /// A gate screen comes before any announcement: an update, maintenance, the build switched off, a first launch offline.
+    bool gateClosed()
+    {
+        const auto minVersion = config.get("minVersion");
+        const auto off = config.switchForBuild();
+        return config.get("maintenance").getBool("enabled") == std::optional<bool>(true) || (minVersion.isString() && RemoteConfig::olderThan(options.build, minVersion.asString()))
+            || (off && off->mode == "ALL") || (firstLaunchOffline.load() && !identity.player());
     }
 
     /// The platform's services, for games only: Steam is a game's.
@@ -149,6 +182,20 @@ struct Client::Impl
     {
         auto* services = gamePlatform();
         return services != nullptr ? services->ownership() : nullptr;
+    }
+
+    PlatformPurchases* purchasesPlatform() const
+    {
+        auto* services = gamePlatform();
+        return services != nullptr ? services->purchases() : nullptr;
+    }
+
+    /// The open session's id; with `open`, a session is opened first when none is and sessions are wanted.
+    std::optional<std::string> sessionIdFor(bool open)
+    {
+        if (open && !sessions.session() && sessionsWanted()) quietly([this] { sessions.open(); });
+        const auto session = sessions.session();
+        return session ? std::optional<std::string>(session->id) : std::nullopt;
     }
 
     bool steamOn() const
@@ -216,6 +263,7 @@ struct Client::Impl
             sessions.close();
             presence.onIdentity(std::nullopt, true);
             forgetPlayer();
+            announcements.playerChanged();
             std::lock_guard<std::mutex> lock(stateMutex);
             sessionOwner.reset();
         }
@@ -229,6 +277,7 @@ struct Client::Impl
                 {
                     sessions.close();
                     forgetPlayer();
+                    announcements.playerChanged();
                 }
                 sessionOwner = subjectNow;
             }
@@ -259,6 +308,8 @@ struct Client::Impl
             std::lock_guard<std::mutex> lock(optOutMutex);
             ++optOutTurn;
             optedOut.store(false);
+            consentKnown = false;
+            consentVersion.reset();
         }
         positions.reset();
         platformSynced.store(false);
@@ -284,6 +335,8 @@ struct Client::Impl
             if (identity.meta().guestRequest) quietly([this] { signInAsGuest(std::nullopt, std::nullopt); });
             return;
         }
+        // The launch's announcement read goes beside the rest of the start (on the announcements' worker): nothing waits for it.
+        quietly([this, &current] { announcements.arrive(current->subject); });
         events.move(anonOwner, current->subject);
         progress.move(anonOwner, current->subject);
         bugs.move(anonOwner, current->subject);
@@ -293,7 +346,11 @@ struct Client::Impl
         quietly([this] { licences.ensureLoaded(); });
         if (stopping.load()) return;
         if (options.sessions && config.moduleOn("sessions")) quietly([this] { sessions.open(); });
-        if (options.game() && options.platform == "STEAM") quietly([this] { licences.refresh(); });
+        if (options.game() && options.platform == "STEAM")
+        {
+            quietly([this] { licences.refresh(); });
+            economyWorker.post([this] { economy.recover(); });
+        }
         quietly([this] { presence.refresh(); });
         quietly([this] { files.resume(); });
         quietly([this] { flush(); });
@@ -380,6 +437,7 @@ struct Client::Impl
             progress.move(previous, current);
             bugs.move(previous, current);
             crashes.move(previous, current);
+            announcements.move(previous, current);
             identity.forgetWaitingOwner(previous);
             MergeSettlement settled{previous, files.waitingFor(previous)};
             std::function<void(const MergeSettlement&)> handler;
@@ -399,6 +457,7 @@ struct Client::Impl
         {
             const auto changed = config.refresh();
             firstLaunchOffline.store(false);
+            announcements.configRead(config.moduleOn("announcements"));
             applySessionsSwitch();
             return changed;
         }
@@ -435,6 +494,7 @@ struct Client::Impl
         bugs.drop(owner);
         crashes.drop(owner);
         files.dropOwner(owner);
+        announcements.drop(owner);
     }
 
     // ── Telemetry ────────────────────────────────────────────────────────
@@ -491,11 +551,31 @@ struct Client::Impl
             if (save) store->set(key, value ? "true" : "false");
             return true;
         };
-        // A player with nothing kept on this device is on until the server says otherwise.
-        if (!apply(store->get(key) == std::optional<std::string>("true"), false)) return;
+        // A player with nothing kept on this device is on until the server says otherwise (and counts in no announcement statistics).
+        const auto kept = store->get(key);
+        const auto keptVersion = store->get(key + ":version");
+        if (!apply(kept == std::optional<std::string>("true"), false)) return;
+        {
+            std::lock_guard<std::mutex> lock(optOutMutex);
+            if (optOutTurn != turn || optOutKey() != key) return;
+            consentKnown = kept.has_value();
+            consentVersion.reset();
+            if (keptVersion)
+            {
+                const auto parsed = Json::parse(*keptVersion);
+                if (parsed && parsed->isInteger()) consentVersion = parsed->asInt();
+            }
+        }
         if (!identity.player()) return;
         const auto answer = api.player("/v1/me/telemetry-opt-out", PlayerCall());
-        apply(answer.body().getBool("optedOut") == std::optional<bool>(true), true);
+        const auto version = answer.body().getInt("consentVersion");
+        if (!apply(answer.body().getBool("optedOut") == std::optional<bool>(true), true)) return;
+        std::lock_guard<std::mutex> lock(optOutMutex);
+        if (optOutTurn != turn || optOutKey() != key) return;
+        consentKnown = true;
+        consentVersion = version;
+        if (version) store->set(key + ":version", std::to_string(*version));
+        else store->remove(key + ":version");
     }
 
     /// The crashReports module is on and the owner did not switch this build off.
@@ -847,6 +927,7 @@ struct Client::Impl
             result.crashes = crashes.flush();
             result.bugs = bugs.flush();
             result.events = events.flush(config.moduleOn("errors"));
+            result.announcements = announcements.flush();
         }
         return result;
     }
@@ -868,7 +949,8 @@ struct Client::Impl
         if (statMirror) quietly([this] { statMirror->store(false); });
         if (sessionsWanted()) sessions.retryOpen();
         if (files.scheduledDue()) quietly([this] { sentSettings(files.sendScheduled(false)); });
-        if (now >= flushSoonAt.load() || now - lastFlushAt.load() >= clientFlushMs) quietly([this] { flush(); });
+        quietly([this] { announcements.tick(); });
+        if (now >= flushSoonAt.load() || now - lastFlushAt.load() >= clientFlushMs || announcements.due()) quietly([this] { flush(); });
         if (now - lastConfigAt.load() >= clientConfigMs)
         {
             lastConfigAt.store(now);
@@ -909,6 +991,9 @@ struct Client::Impl
         sessions.end();
         crashes.end();
         settler.stop();
+        economyStop.cancel();
+        economyWorker.stop();
+        announcements.stop();
     }
 
     // Order matters: each member is built from the ones above it.
@@ -933,6 +1018,11 @@ struct Client::Impl
     Presence presence;
     PositionSampler positions;
     Entitlements licences;
+    CancelToken economyStop;
+    Economy economy;
+    /// The launch's settling of unfinished purchases waits minutes between searches: a worker of its own.
+    Worker economyWorker;
+    Announcements announcements;
     bool backgroundLoop;
     std::chrono::steady_clock::time_point started;
 
@@ -940,6 +1030,9 @@ struct Client::Impl
     // Bumped by each read, set and player change under optOutMutex: a read that is overtaken leaves the choice alone.
     std::mutex optOutMutex;
     std::uint64_t optOutTurn = 0;
+    /// Under optOutMutex: whether this device knows the player's choice, and its version as last read (announcement events carry both).
+    bool consentKnown = false;
+    std::optional<std::int64_t> consentVersion;
     std::atomic<bool> firstLaunchOffline{false};
     std::mutex experimentsMutex;
     std::map<std::string, Json> experiments;
@@ -1358,13 +1451,21 @@ void Client::setTelemetryOptOut(bool optOut)
     call.method = "PUT";
     call.json = Json::object({{"optedOut", optOut}});
     const auto key = impl_->optOutKey();
-    impl_->api.player("/v1/me/telemetry-opt-out", call);
+    const auto answer = impl_->api.player("/v1/me/telemetry-opt-out", call);
+    const auto version = answer.body().getInt("consentVersion");
     {
         std::lock_guard<std::mutex> lock(impl_->optOutMutex);
         ++impl_->optOutTurn;
         // The choice is the player's who made it: one who signed in meanwhile keeps their own.
-        if (impl_->optOutKey() == key) impl_->optedOut.store(optOut);
+        if (impl_->optOutKey() == key)
+        {
+            impl_->optedOut.store(optOut);
+            impl_->consentKnown = true;
+            impl_->consentVersion = version;
+        }
         impl_->store->set(key, optOut ? "true" : "false");
+        if (version) impl_->store->set(key + ":version", std::to_string(*version));
+        else impl_->store->remove(key + ":version");
     }
 }
 
@@ -1492,9 +1593,148 @@ bool Client::ownsDlc(const std::string& key)
     return impl_->options.game() && impl_->licences.ownsDlc(key);
 }
 
+EconomyInventory Client::economyInventory()
+{
+    return impl_->economy.inventory();
+}
+
+std::optional<EconomyInventory> Client::economyKeptInventory()
+{
+    return impl_->economy.keptInventory();
+}
+
+void Client::setEconomyChangedHandler(std::function<void(const EconomyInventory&)> handler)
+{
+    auto* impl = impl_.get();
+    if (!handler)
+    {
+        impl->economy.setChangedHandler(nullptr);
+        return;
+    }
+    impl->economy.setChangedHandler([impl, handler = std::move(handler)](const std::string& owner, const EconomyInventory& inventory) {
+        impl->tellAbout(owner, [&handler, &inventory] { handler(inventory); });
+    });
+}
+
+EconomyCatalog Client::economyCatalog()
+{
+    return impl_->economy.catalog();
+}
+
+PurchaseResult Client::purchase(const std::string& productKey, const std::string& offerId, const std::optional<std::string>& language)
+{
+    return impl_->economy.purchase(productKey, offerId, language);
+}
+
+Purchase Client::startPurchase(const std::string& productKey, const std::string& offerId, const std::string& requestId, const std::optional<std::string>& language)
+{
+    return impl_->economy.startPurchase(productKey, offerId, requestId, language);
+}
+
+Purchase Client::sendAuthorization(const std::string& purchaseId, const std::string& steamOrderId, bool authorized)
+{
+    return impl_->economy.sendAuthorization(purchaseId, steamOrderId, authorized);
+}
+
+Purchase Client::syncPurchase(const std::string& purchaseId)
+{
+    return impl_->economy.syncPurchase(purchaseId);
+}
+
+Purchase Client::cancelPurchase(const std::string& purchaseId)
+{
+    return impl_->economy.cancelPurchase(purchaseId);
+}
+
+Purchase Client::getPurchase(const std::string& purchaseId)
+{
+    return impl_->economy.purchaseById(purchaseId);
+}
+
+std::vector<Purchase> Client::purchases(int limit)
+{
+    return impl_->economy.purchases(limit);
+}
+
+SlotFillResult Client::fillSlot(int index, const std::string& itemKey)
+{
+    return impl_->economy.fillSlot(index, itemKey);
+}
+
+void Client::waitPurchaseRecovery()
+{
+    impl_->settler.drain();
+    impl_->economyWorker.drain();
+}
+
 void Client::refreshConfig()
 {
     impl_->refreshConfig();
+}
+
+AnnouncementPopup Client::announcementsPopup()
+{
+    return impl_->announcements.popup();
+}
+
+AnnouncementInbox Client::announcementsInbox()
+{
+    return impl_->announcements.inbox();
+}
+
+int Client::announcementsUnread()
+{
+    return impl_->announcements.unreadCount();
+}
+
+void Client::setAnnouncementsChangedHandler(std::function<void(int)> handler)
+{
+    impl_->announcements.setChangedHandler(std::move(handler));
+}
+
+AnnouncementSettings Client::announcementSettings()
+{
+    return impl_->announcements.settings();
+}
+
+std::vector<AnnouncementCheck> Client::announcementsCheck(const std::vector<std::pair<std::string, std::string>>& items, std::optional<std::int64_t> timeoutMs)
+{
+    return impl_->announcements.check(items, timeoutMs);
+}
+
+void Client::announcementsMarkOffered(const std::vector<std::string>& ids)
+{
+    impl_->announcements.markOffered(ids);
+}
+
+void Client::announcementsMarkSeen(const std::string& id, const std::string& surface)
+{
+    impl_->announcements.markSeen(id, surface);
+}
+
+void Client::announcementsClick(const std::string& id, const std::string& surface)
+{
+    impl_->announcements.click(id, surface);
+}
+
+void Client::announcementsClose(const std::vector<std::string>& ids, const std::string& surface)
+{
+    impl_->announcements.close(ids, surface);
+}
+
+AnnouncementScreen Client::openAnnouncementWindow(const std::vector<AnnouncementItem>& pages, bool markFirstSeen)
+{
+    return impl_->announcements.openWindow(pages, markFirstSeen);
+}
+
+AnnouncementScreen Client::openAnnouncementInbox(const std::vector<AnnouncementItem>& items, bool stale)
+{
+    return impl_->announcements.openInbox(items, stale);
+}
+
+AnnouncementsFlushResult Client::flushAnnouncements()
+{
+    return impl_->announcements.flush();
 }
 
 Gate Client::getGate() const
@@ -1649,14 +1889,19 @@ std::vector<ResumedUpload> Client::resumeFiles()
 WaitingCounts Client::waiting()
 {
     const auto owner = impl_->subject().value_or(anonOwner);
-    return WaitingCounts{impl_->events.size(owner), impl_->progress.waiting(owner), impl_->bugs.waiting(), impl_->crashes.waiting()};
+    return WaitingCounts{impl_->events.size(owner), impl_->progress.waiting(owner), impl_->bugs.waiting(), impl_->crashes.waiting(), impl_->announcements.waiting()};
 }
 
 void Client::setForeground(bool foreground)
 {
     impl_->sessions.setForeground(foreground);
     impl_->crashes.setForeground(foreground);
-    if (foreground) return;
+    if (foreground)
+    {
+        impl_->announcements.foreground();
+        if (impl_->announcements.due()) impl_->settler.post([impl = impl_.get()] { quietly([impl] { impl->flush(); }); });
+        return;
+    }
     quietly([this] { impl_->events.persist(); });
     if (impl_->statMirror) quietly([this] { impl_->statMirror->store(true); });
     // The app may not come back: a settings save that waits for its turn goes now.
