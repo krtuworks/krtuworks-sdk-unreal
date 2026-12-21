@@ -29,6 +29,7 @@ namespace KrtuworksConvert
 	FKrtuworksProgress ToProgress(const krtu::ProgressView& View);
 	FKrtuworksLeaderboard ToLeaderboard(const krtu::LeaderboardView& Board);
 	FKrtuworksLeaderboardPage ToLeaderboardPage(const krtu::LeaderboardPage& Page);
+	FKrtuworksLeaderboardPeriods ToLeaderboardPeriods(const krtu::LeaderboardPeriods& Periods);
 	FKrtuworksFileVersion ToFileVersion(const krtu::FileVersion& Version);
 	FKrtuworksPlatformSaveConflict ToPlatformSaveConflict(const krtu::PlatformSaveConflict& Conflict);
 	FKrtuworksDeviceLink ToDeviceLink(const krtu::DeviceLink& Link);

@@ -37,6 +37,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksMergeSettled, const FStri
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksLinkReminder, const FString&, Reason);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksBugFixed, const FKrtuworksBugReport&, Report);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksCrashFixed, const FKrtuworksCrashIssue&, Issue);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksCrashedLate, const FKrtuworksCrashedLastTime&, Crash);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksPlatformLinkNotice, const FString&, PlatformAccountId, const FString&, State);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksPlatformSaveConflictNotice, const FKrtuworksPlatformSaveConflict&, Conflict);
 
@@ -46,6 +47,15 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksPlatformSaveConflictNotice
  * are here; calls that talk to the servers are the async Blueprint nodes (Krtuworks|…) or, from C++, Run().
  * Events fire on the game thread.
  */
+/** The platform's store, ad networks and game identity, as the KrtuworksMobile module makes them. */
+struct KRTUWORKS_API FKrtuworksMobileBridges
+{
+	std::shared_ptr<krtu::IMobileStoreBridge> Store;
+	std::vector<std::shared_ptr<krtu::IAdsBridge>> Ads;
+	std::shared_ptr<krtu::IPlatformIdentityBridge> Identity;
+	std::shared_ptr<krtu::IDeviceProofBridge> DeviceProof;
+};
+
 UCLASS()
 class KRTUWORKS_API UKrtuworksSubsystem : public UGameInstanceSubsystem
 {
@@ -74,6 +84,14 @@ public:
 	/** One of the player's crash issues was fixed since the game last looked: tell the player "fixed in <FixedIn>". */
 	UPROPERTY(BlueprintAssignable, Category = "Krtuworks|Crashes")
 	FKrtuworksCrashFixed OnCrashFixed;
+
+	/**
+	 * A crash found some seconds into the run: the last launch was still seen alive when this one started (a relaunch within
+	 * 30 seconds of its end), so it was judged once its time was up. bLate is true: the moment to ask the player what happened
+	 * or to start in a safe mode has passed. A crash GetCrashedLastTime already knew from the start is not told again.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Krtuworks|Crashes")
+	FKrtuworksCrashedLate OnCrashedLate;
 
 	/**
 	 * The Steam account the session proved is not mirrored and the player should hear why. State is PENDING_CONSENT
@@ -255,6 +273,13 @@ public:
 	 * Steam is up. Its services make the platform STEAM; the core uses them for games only.
 	 */
 	static void SetPlatformServicesFactory(TFunction<std::shared_ptr<krtu::PlatformServices>()> Factory);
+
+	/**
+	 * Set by the KrtuworksMobile module when it loads on iOS and Android; asked when the game instance starts. Its
+	 * bridges (the phone's store, ad network and game identity) go to the core's options; a bridge it does not
+	 * make (a feature switched off in Project Settings > Plugins > Krtuworks Mobile) stays empty.
+	 */
+	static void SetMobileBridgesFactory(TFunction<FKrtuworksMobileBridges()> Factory);
 
 	/**
 	 * The ready-made screens: makes sure someone is playing. A new guest gets the age screen once, an outdated terms

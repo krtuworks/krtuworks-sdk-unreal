@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "KrtuworksConvert.h"
+#include "KrtuworksInputMode.h"
 #include "KrtuworksCore/Ui.h"
 #include "KrtuworksCore/UiText.h"
 #include "KrtuworksSettings.h"
@@ -21,6 +22,8 @@ struct FKrtuworksUiLook
 {
 	FKrtuworksUiTheme Theme;
 	krtu::UiTexts Texts;
+	/** The input mode to hand back when the last screen closes; nothing: what the controller reports. */
+	std::optional<KrtuworksInputMode::EMode> InputModeAfter;
 	/** The "A Select  B Back" row. */
 	bool bControllerHints = false;
 	/** The game's UI scale: 1 = the 1280x800 design size. Never draws the smallest text under 17 px at that size, see KrtuworksUiScale.h. */

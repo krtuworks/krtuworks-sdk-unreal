@@ -51,38 +51,41 @@ Answer Api::open(const std::string& path, const PlayerCall& call)
 
 Answer Api::player(const std::string& path, const PlayerCall& call)
 {
-    const auto generation = call.expectGeneration.value_or(identity_.generation());
-    if (identity_.generation() != generation) throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
-    std::string owner;
-    if (call.owner)
-    {
-        owner = *call.owner;
-    }
-    else if (const auto* moment = boundMoment())
+    return asPlayer(call.owner, call.expectGeneration, [this, &path, &call](const Credentials& credentials) { return send(path, call, credentials); }, call.accept);
+}
+
+std::string Api::ownerFor(const std::optional<std::string>& owner) const
+{
+    if (owner) return *owner;
+    if (const auto* moment = boundMoment())
     {
         // A call made as of a moment (Client::atMoment) is that moment's player's, whoever plays by now.
         if (!moment->subject) throw Error("signed_out", "No player was signed in when the call was made.").asAuthLayer();
-        owner = *moment->subject;
+        return *moment->subject;
     }
-    else
-    {
-        const auto current = identity_.player();
-        if (!current) throw Error("signed_out", "No player is signed in.").asAuthLayer();
-        owner = current->subject;
-    }
-    auto answer = attempt(path, call, false, owner);
+    const auto current = identity_.player();
+    if (!current) throw Error("signed_out", "No player is signed in.").asAuthLayer();
+    return current->subject;
+}
+
+Answer Api::asPlayer(const std::optional<std::string>& ownerOf, const std::optional<int>& expectGeneration, const Dispatch& dispatch, const std::vector<int>& accept)
+{
+    const auto generation = expectGeneration.value_or(identity_.generation());
+    if (identity_.generation() != generation) throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
+    const auto owner = ownerFor(ownerOf);
+    auto answer = attempt(dispatch, false, owner, expectGeneration);
     reportAccountEnd(answer, owner);
     if (answer.status == 401)
     {
         const auto code = wire::errorOf(answer).code();
         if (code == "token_expired" || code == "token_revoked" || code == "invalid_token")
         {
-            answer = attempt(path, call, true, owner);
+            answer = attempt(dispatch, true, owner, expectGeneration);
             reportAccountEnd(answer, owner);
         }
     }
     if (identity_.generation() != generation) throw Error("context_changed", "The player changed while the call ran; its answer was dropped.");
-    if ((answer.status >= 300 || answer.status < 200) && !apiAccepted(call, answer.status))
+    if ((answer.status >= 300 || answer.status < 200) && std::find(accept.begin(), accept.end(), answer.status) == accept.end())
     {
         auto err = wire::errorOf(answer);
         if (err.code() == "account_merging") identity_.noteMerging(owner);
@@ -100,7 +103,7 @@ void Api::reportAccountEnd(const Answer& answer, const std::string& owner)
     if (err.code() == "account_deleted") identity_.markDeleted(owner);
 }
 
-Answer Api::attempt(const std::string& path, const PlayerCall& call, bool forceRefresh, const std::string& owner)
+Answer Api::attempt(const Dispatch& dispatch, bool forceRefresh, const std::string& owner, const std::optional<int>& expectGeneration)
 {
     Credentials credentials;
     try
@@ -113,8 +116,13 @@ Answer Api::attempt(const std::string& path, const PlayerCall& call, bool forceR
         err.asAuthLayer();
         throw;
     }
-    if (credentials.subject != owner || (call.expectGeneration && identity_.generation() != *call.expectGeneration))
+    if (credentials.subject != owner || (expectGeneration && identity_.generation() != *expectGeneration))
         throw Error("context_changed", "The player changed while the call ran; it was dropped.").asAuthLayer();
+    return dispatch(credentials);
+}
+
+Answer Api::send(const std::string& path, const PlayerCall& call, const Credentials& credentials)
+{
     HttpCall request;
     request.method = call.method;
     request.url = url(path, call.query);

@@ -1,149 +1,71 @@
 #pragma once
 
 #include <atomic>
-#include <cstdint>
 #include <functional>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "Infrastructure.h"
+#include "BrowserSignIn.h"
+#include "DeviceLinkSignIn.h"
+#include "GuestSignIn.h"
+#include "IdentityListeners.h"
+#include "IdentityModel.h"
+#include "IdentityState.h"
+#include "PlatformIdentitySignIn.h"
+#include "SessionEnds.h"
+#include "SignOutFlow.h"
+#include "TokenEndpoint.h"
+#include "TokenRefresh.h"
 
 namespace krtu::detail
 {
-struct StoredTokens
-{
-    std::string kind = "guest";
-    std::string subject;
-    std::optional<std::string> username;
-    std::optional<std::string> picture;
-    std::string accessToken;
-    /// Milliseconds on the server's clock.
-    std::int64_t accessExpiresAt = 0;
-    std::optional<std::string> refreshToken;
-    /// `oidc` (the token endpoint) or `device` (a console: refreshed through the device broker).
-    std::string via = "oidc";
-    /// Marks one sign-in: a refresh keeps it, a new sign-in (also of the same player) gets a new one. Absent in tokens stored before it existed.
-    std::optional<std::string> signIn;
-
-    Json toJson() const;
-    static std::optional<StoredTokens> fromJson(const Json& json);
-};
-
-/// Whom a sign-out is for, taken when it starts: the player then, and that player's refresh token (kept only when it is revoked at the token endpoint).
-struct SignOutTicket
-{
-    std::optional<std::string> subject;
-    std::optional<std::string> signIn;
-    std::optional<std::string> refreshToken;
-};
-
-struct GuestRequest
-{
-    std::string birthDate;
-    std::string acceptedTerms;
-};
-
-struct IdentityMeta
-{
-    std::int64_t epoch = 0;
-    std::vector<std::string> waitingOwners;
-    std::optional<GuestRequest> guestRequest;
-
-    Json toJson() const;
-    static IdentityMeta fromJson(const Json& json);
-};
-
-struct PendingSignIn
-{
-    std::string verifier;
-    std::string nonce;
-    std::string redirectUri;
-    std::int64_t epoch = 0;
-    std::int64_t startedAt = 0;
-
-    Json toJson() const;
-    static std::optional<PendingSignIn> fromJson(const Json& json);
-};
-
-/// The device's own key: a P-256 pair made here and kept in the platform's secret store
-///. A guest's account is bound to it; it never leaves the device. `known` once the
-/// server has taken it; `subject` the guest it signs in.
-struct DeviceKey
-{
-    std::string d;
-    std::string x;
-    std::string y;
-    std::string thumbprint;
-    bool known = false;
-    std::optional<std::string> subject;
-
-    static DeviceKey create();
-    /// RFC 7638: the required members only, in lexicographic order, no whitespace.
-    static std::string thumbprintOf(const std::string& x, const std::string& y);
-    /// The compact JWS a device-key call carries: header `{ alg: ES256, typ: krtu-device-key+jwt, jwk }`,
-    /// claims `{ nonce, client_id, purpose, key_thumbprint, iat }`. `iat` is the server's clock as far as it
-    /// is known: a device whose clock is off still signs inside the server's minute.
-    std::string signProof(const std::string& nonce, const std::string& clientId, const std::string& purpose, std::int64_t iat) const;
-
-    Json toJson() const;
-    static std::optional<DeviceKey> fromJson(const Json& json);
-};
-
-/// An access token together with the player it belongs to, read from the same stored tokens.
-struct Credentials
-{
-    std::string accessToken;
-    std::string subject;
-};
-
-/// A JWT's claims, unverified: the SDK reads its own tokens, the servers judge them.
-Json jwtClaims(const std::string& token);
-
-/// The query of a return address, read from the text (a phone's return has the app's own scheme).
-std::vector<std::pair<std::string, std::string>> queryOf(const std::string& url);
-
-/// Whether a return address belongs to the sign-in opened at `openedUrl`: not when it carries another
-/// sign-in's `state` (a late return of an earlier sign-in on the same scheme).
-bool returnBelongsTo(const std::string& openedUrl, const std::string& returnedUrl);
-
 /// Who plays: the tokens, the device's guest key, and every way a player arrives or leaves. One token chain
 /// per sign-in client; every write of it under one lock, and a refresh writes its answer only over the
 /// refresh token it spent. Same rules as the JS SDK (krtuworks-sdk-js/src/identity.ts).
+///
+/// This class builds the parts and forwards to them; each part owns its own subject (the state and its mutex, the
+/// listeners and theirs, the single refresh flight). Lock order across the parts: a refresh flight (`TokenRefresh`)
+/// first, then the process-wide named lock `IdentityState::lockName()`, then `IdentityState::stateMutex_`; the listeners'
+/// mutex is a leaf taken alone (never held while a listener runs).
 class Identity
 {
 public:
-    static constexpr const char* deviceKeyGrant = "urn:krtuworks:params:oauth:grant-type:device-key";
-    static constexpr const char* steamTicketGrant = "urn:krtuworks:params:oauth:grant-type:steam-ticket";
-    static constexpr const char* deviceCodeGrant = "urn:ietf:params:oauth:grant-type:device_code";
-    static constexpr const char* currentTerms = "TERMS:v1 PRIVACY:v2";
+    static constexpr const char* deviceKeyGrant = GuestSignIn::deviceKeyGrant;
+    static constexpr const char* platformIdentityGrant = PlatformIdentitySignIn::platformIdentityGrant;
+    static constexpr const char* deviceCodeGrant = DeviceLinkSignIn::deviceCodeGrant;
+    static constexpr const char* currentTerms = GuestSignIn::currentTerms;
 
-    using Listener = std::function<void(const IdentityChange&)>;
-    using Authenticate = std::function<std::string(const std::string& url, const std::string& scheme, const CancelToken& cancel)>;
+    using Listener = IdentityListeners::Listener;
+    using Authenticate = BrowserSignIn::Authenticate;
 
     Identity(const Resolved& opts, KeyValueStore& store, KeyValueStore& secrets, HttpTransport& http, Clock& clock, PlatformServices* platform);
 
-    /// Listeners hear every change, on the thread that made it, sometimes while the identity is locked: they
-    /// must not wait for the SDK.
+    /// Listeners hear every change in the order the state changed, never while the identity is locked; on the thread that made it, or
+    /// on the one that closes an identity section open meanwhile. They must not wait for the SDK.
     void addListener(Listener listener);
+    /// Waits until the listeners heard every change told before this call: the thread that signed a player in may return before they did.
+    void waitHeard();
+    /// How many changes were told so far: a wait that ends with more told than it began with has more to wait for.
+    std::uint64_t toldSoFar();
     /// Runs right before another player (or nobody) takes over, while the earlier one still plays, on the thread
     /// that makes the change and outside the identity's own state lock: the change waits for it.
     /// It is given the leaving player's turn.
     void setChanging(std::function<void(const PlayerTurn& leaving)> changing);
 
     std::optional<Player> load();
+    /// The identity the device keeps of the deleted account `subject` (its tokens and its device key) is gone, or is another player's; false when the store refuses.
+    bool release(const std::string& subject, bool lockHeld);
     std::optional<Player> player() const;
     /// Bumped whenever the signed-in player changes; an answer made for another one is dropped.
-    int generation() const noexcept { return generation_.load(); }
+    int generation() const noexcept { return state_.generation(); }
     /// The player and the generation, read together.
     PlayerTurn turn() const;
 
     IdentityMeta meta();
     std::vector<std::string> waitingOwners();
     /// The merge of `subject` is settled: it no longer waits, and its guest key (retired by the server) goes.
-    void forgetWaitingOwner(const std::string& subject);
+    void forgetWaitingOwner(const std::string& subject, bool retiredKey = false);
 
     /// A valid access token, refreshed first when it is about to expire (or `force`). One refresh at a time.
     std::string accessToken(bool force = false);
@@ -164,12 +86,14 @@ public:
     /// A call of the player's went through after a merging episode: the game is told once that it ended.
     void noteMergeEnded(const std::string& subject);
 
+    /// The player left a guest the server would not open (`device_key_refused`): the key goes, the next guest is a new one at the age screen.
+    void startNewGuest(const std::optional<std::string>& refusedKey = std::nullopt, const std::optional<std::int64_t>& refusedAttempt = std::nullopt);
     /// A proof by this device's guest key for one of the guest's own calls (deletion, data copy).
     std::string guestProof(const std::string& purpose);
-    /// Plays as a guest (or, on Steam, as the Steam account's player). A new guest needs the age screen's
+    /// Plays as a guest (or, on a platform that gives a ticket, as the platform account's player). A new guest needs the age screen's
     /// answers (13 or older, the current terms); they are kept and tried again on later launches when the
     /// server could not make the guest now. A sign-in the player starts meanwhile wins.
-    Player signInAsGuest(const std::optional<std::string>& birthDate, const std::optional<std::string>& acceptedTerms, bool viaSteam);
+    Player signInAsGuest(const std::optional<std::string>& birthDate, const std::optional<std::string>& acceptedTerms, bool viaTicket);
     /// `terms_required` names the documents in its text: `Accept the current terms: TERMS:v2 PRIVACY:v1.`
     static std::optional<std::string> termsIn(const std::string& text);
 
@@ -189,6 +113,12 @@ public:
     /// address it returned to.
     Player signInWithApp(const Authenticate& authenticate, const CancelToken& cancel, bool carryGuest = true);
 
+    /// Signs in as the Krtuworks ID the player's game identity (Game Center on iOS, Play Games on Android) is linked to:
+    /// `provider` is `GAME_CENTER` or `PLAY_GAMES`, `proof` the signed proof the phone's bridge made (single use at the
+    /// server). A guest playing here is not carried (the server never hears of it), so it does not wait for a merge. Throws the server's `invalid_grant`
+    /// (`platform_identity_not_linked` when no Krtuworks ID is linked) or `platform_identity_not_configured`.
+    Player signInWithPlatform(const std::string& provider, const Json& proof);
+
     DeviceLink startDeviceLink(const std::optional<std::string>& deviceName);
     /// Waits for the player to approve the code on another device (RFC 8628 polling, slow_down respected).
     Player finishDeviceLink(const DeviceLink& link, const CancelToken& cancel);
@@ -205,45 +135,16 @@ public:
     bool holds(const SignOutTicket& ticket) const;
 
 private:
-    std::string key(const std::string& name) const;
-    std::string lockName() const;
-    void emit(const IdentityChange& change);
-    void saveMeta(const IdentityMeta& meta);
-    std::optional<StoredTokens> loadTokens();
-    std::optional<DeviceKey> loadDeviceKey();
-    void saveDeviceKey(const DeviceKey& deviceKey);
-    void adopt(const std::optional<StoredTokens>& next);
-    Answer token(FormFields fields, const std::string& path = "/oidc/token", const std::optional<std::string>& clientId = std::nullopt);
-    StoredTokens tokensFrom(const Answer& answer, const std::string& kind, const std::optional<StoredTokens>& previous, const std::string& via = "oidc", bool renewal = false) const;
-    /// Tokens another instance wrote for a different player are taken up like a sign-in here: the app and the client are told.
-    void adoptFromAnotherInstance(const StoredTokens& stored);
-    StoredTokens refresh(const std::string& usedAccess);
-    StoredTokens refused(const StoredTokens& stored, const Error& err);
-    [[noreturn]] void markMergedLocked(const std::string& previousSubject, const std::optional<std::string>& mergedInto);
-    [[noreturn]] void markDeletedLocked(const std::string& subject);
-    std::string challenge(const std::string& purpose);
-    std::string proofWith(const DeviceKey& deviceKey, const std::string& purpose);
-    std::pair<StoredTokens, bool> guestGrant(const std::optional<GuestRequest>& request, const std::optional<std::string>& steamTicket);
-    StoredTokens guestAgain(const StoredTokens& stored);
-    /// A Steam ticket that was asked for and never sent is cancelled.
-    void discardTicket(const std::optional<std::string>& ticket);
-    void checkIdToken(const Answer& answer, const std::string& nonce) const;
-    static Player playerOf(const StoredTokens& tokens);
-
-    const Resolved& opts_;
-    KeyValueStore& store_;
-    KeyValueStore& secrets_;
-    HttpTransport& http_;
-    Clock& clock_;
-    PlatformServices* platform_;
-    mutable std::mutex stateMutex_;
-    std::optional<StoredTokens> tokens_;
-    std::atomic<int> generation_{0};
-    SingleFlight<StoredTokens> refreshing_;
-    std::mutex listenersMutex_;
-    std::vector<Listener> listeners_;
-    std::function<void(const PlayerTurn&)> changing_;
-    std::function<void(const std::string&)> deletedHandler_;
-    std::atomic<bool> merging_{false};
+    // Order matters: each part is built from the ones above it.
+    IdentityListeners listeners_;
+    IdentityState state_;
+    TokenEndpoint endpoint_;
+    SessionEnds ends_;
+    GuestSignIn guests_;
+    TokenRefresh tokens_;
+    BrowserSignIn browser_;
+    PlatformIdentitySignIn platformSignIn_;
+    DeviceLinkSignIn deviceLink_;
+    SignOutFlow signOut_;
 };
 }  // namespace krtu::detail

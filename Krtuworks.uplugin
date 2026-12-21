@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
-	"Version": 29,
-	"VersionName": "1.2.0",
+	"Version": 30,
+	"VersionName": "1.3.0",
 	"FriendlyName": "Krtuworks SDK",
-	"Description": "Krtuworks ID sign-in (guest, browser, phone, console code, Steam), telemetry, stats and achievements, cloud saves, remote config and A/B tests for Krtuworks games and apps.",
+	"Description": "Krtuworks ID sign-in (guest, browser, phone, console code, Steam), purchases, ads and game identity on iOS and Android, telemetry, stats and achievements, cloud saves, remote config and A/B tests for Krtuworks games and apps.",
 	"Category": "Online",
 	"CreatedBy": "Krtuworks LLC",
 	"CreatedByURL": "https://krtuworks.com",
@@ -14,6 +14,11 @@
 	"Modules": [
 		{
 			"Name": "Krtuworks",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "KrtuworksMobile",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"
 		}

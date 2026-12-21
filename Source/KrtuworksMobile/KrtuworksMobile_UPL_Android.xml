@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Krtuworks Mobile on Android: the Java helpers of the features Project Settings > Plugins > Krtuworks Mobile switches
+  on, their Gradle libraries and manifest entries. A feature that is off adds nothing.
+-->
+<root xmlns:android="http://schemas.android.com/apk/res/android">
+	<init>
+		<setBoolFromProperty result="bKrtuStore" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="bStore" default="false" />
+		<setBoolFromProperty result="bKrtuAds" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="bAds" default="false" />
+		<setBoolFromProperty result="bKrtuIdentity" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="bGameIdentity" default="false" />
+		<setBoolFromProperty result="bKrtuDeviceProof" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="bDeviceProof" default="false" />
+		<setStringFromProperty result="KrtuAdsAppId" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="AdsAndroidAppId" default="" />
+		<setStringFromProperty result="KrtuPlayGamesId" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="PlayGamesApplicationId" default="" />
+	</init>
+
+	<prebuildCopies>
+		<if condition="bKrtuStore">
+			<true>
+				<copyFile src="$S(PluginDir)/Java/KrtuworksBilling.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuworksBilling.java" />
+				<copyFile src="$S(PluginDir)/Java/KrtuPurchaseGate.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuPurchaseGate.java" />
+				<copyFile src="$S(PluginDir)/Java/KrtuActivity.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuActivity.java" />
+			</true>
+		</if>
+		<if condition="bKrtuAds">
+			<true>
+				<copyFile src="$S(PluginDir)/Java/KrtuworksAds.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuworksAds.java" />
+				<copyFile src="$S(PluginDir)/Java/KrtuActivity.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuActivity.java" />
+			</true>
+		</if>
+		<if condition="bKrtuIdentity">
+			<true>
+				<copyFile src="$S(PluginDir)/Java/KrtuworksPlayGames.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuworksPlayGames.java" />
+				<copyFile src="$S(PluginDir)/Java/KrtuActivity.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuActivity.java" />
+			</true>
+		</if>
+		<if condition="bKrtuDeviceProof">
+			<true>
+				<copyFile src="$S(PluginDir)/Java/KrtuworksIntegrity.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuworksIntegrity.java" />
+				<copyFile src="$S(PluginDir)/Java/KrtuActivity.java" dst="$S(BuildDir)/src/com/krtuworks/sdk/mobile/KrtuActivity.java" />
+			</true>
+		</if>
+	</prebuildCopies>
+
+	<buildGradleAdditions>
+		<if condition="bKrtuStore">
+			<true>
+				<insert>
+dependencies {
+	implementation 'com.android.billingclient:billing:9.1.0'
+}
+				</insert>
+			</true>
+		</if>
+		<if condition="bKrtuAds">
+			<true>
+				<insert>
+dependencies {
+	implementation 'com.google.android.gms:play-services-ads:23.6.0'
+	implementation 'com.google.android.ump:user-messaging-platform:3.1.0'
+}
+				</insert>
+			</true>
+		</if>
+		<if condition="bKrtuIdentity">
+			<true>
+				<insert>
+dependencies {
+	implementation 'com.google.android.gms:play-services-games-v2:20.1.2'
+}
+				</insert>
+			</true>
+		</if>
+		<if condition="bKrtuDeviceProof">
+			<true>
+				<insert>
+dependencies {
+	implementation 'com.google.android.play:integrity:1.4.0'
+}
+				</insert>
+			</true>
+		</if>
+	</buildGradleAdditions>
+
+	<proguardAdditions>
+		<insert>
+-keep class com.krtuworks.sdk.mobile.** { *; }
+		</insert>
+	</proguardAdditions>
+
+	<androidManifestUpdates>
+		<if condition="bKrtuAds">
+			<true>
+				<addElements tag="application">
+					<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="$S(KrtuAdsAppId)" />
+				</addElements>
+			</true>
+		</if>
+		<if condition="bKrtuIdentity">
+			<true>
+				<addElements tag="application">
+					<meta-data android:name="com.google.android.gms.games.APP_ID" android:value="\ $S(KrtuPlayGamesId)" />
+				</addElements>
+			</true>
+		</if>
+	</androidManifestUpdates>
+</root>

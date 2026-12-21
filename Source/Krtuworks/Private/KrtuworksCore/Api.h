@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -56,10 +57,21 @@ public:
     /// player changed is dropped too, so it can never land in another player's state.
     Answer player(const std::string& path, const PlayerCall& call);
 
+    /// Makes one request with the credentials of `owner` (or whoever plays now, or the player of a bound moment) and returns its answer. `dispatch` builds and
+    /// sends the request from the credentials it is given, and is the only part that differs between a /v1 call and any other call a player's token
+    /// authorizes. The rules of `player` all hold: the owner's token only, nothing sent for another player's, one refresh and one more try after a 401 that names
+    /// an expired or revoked token, a merged or deleted account reported to the identity, an answer that arrives after the player changed dropped. A status
+    /// outside 2xx and `accept` throws the server's error.
+    using Dispatch = std::function<Answer(const Credentials&)>;
+    Answer asPlayer(const std::optional<std::string>& owner, const std::optional<int>& expectGeneration, const Dispatch& dispatch, const std::vector<int>& accept);
+    /// The player a call is made for: `owner`, else the player of the bound moment, else whoever plays now. Throws `signed_out` when nobody does.
+    std::string ownerFor(const std::optional<std::string>& owner) const;
+
 private:
     /// A 401 that names a merged or deleted account is told to the identity, for the first answer and the one after the refresh alike.
     void reportAccountEnd(const Answer& answer, const std::string& owner);
-    Answer attempt(const std::string& path, const PlayerCall& call, bool forceRefresh, const std::string& owner);
+    Answer attempt(const Dispatch& dispatch, bool forceRefresh, const std::string& owner, const std::optional<int>& expectGeneration);
+    Answer send(const std::string& path, const PlayerCall& call, const Credentials& credentials);
 
     const Resolved& opts_;
     Identity& identity_;

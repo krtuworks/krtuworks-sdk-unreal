@@ -58,12 +58,17 @@ public:
     /// already) instead of offering the same copy again.
     void afterChoice(const std::string& owner, const std::string& account, const std::string& sessionId, const std::string& slot);
 
+    /// The player's account is gone: what was agreed with the platform's cloud for it is forgotten.
+    void dropOwner(const std::string& owner);
+
 private:
     using Agreed = std::map<std::string, std::string>;
 
     std::string agreedKey(const std::string& owner, const std::string& account) const;
     Agreed loadAgreed(const std::string& key);
-    void saveAgreed(const std::string& key, const Agreed& agreed);
+    /// Puts one slot's agreed hash (or, with nothing, takes it off) into the stored map under the map's own lock, in this process and in every process that
+    /// shares the store: another copy of the game that agreed another slot meanwhile keeps its entry. The sync works on the map it read at its start.
+    void recordAgreed(const std::string& key, const std::string& slot, const std::optional<std::string>& hash);
     void syncOnce(const std::string& owner, const std::string& account, const std::string& sessionId, const std::optional<std::string>& only, std::vector<PlatformSaveConflict>& raised);
     void syncSlot(const std::string& owner, const SlotView& slot, Agreed& agreed, const std::string& sessionId, std::vector<PlatformSaveConflict>& raised);
     void toPlatform(const std::string& owner, const std::string& slot, const std::string& h, const std::optional<PlatformCloudFile>& onPlatform, Agreed& agreed);

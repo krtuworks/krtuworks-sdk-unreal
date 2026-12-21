@@ -308,6 +308,10 @@ struct KRTUWORKS_API FKrtuworksLeaderboardEntry
 	/** The row is the signed-in player's. */
 	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
 	bool bYou = false;
+
+	/** Only in a finished period: the player's account was deleted (Name reads "Deleted player"). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	bool bDeleted = false;
 };
 
 /** A page of a leaderboard's rows in its order. */
@@ -335,6 +339,69 @@ struct KRTUWORKS_API FKrtuworksLeaderboardPage
 
 	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
 	TArray<FKrtuworksLeaderboardEntry> Entries;
+
+	/** On a board that starts over: DAILY, WEEKLY, MONTHLY or SEASON (empty on one that never does). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString ResetKind;
+
+	/** The period the rows belong to (empty between two seasons and on a board that never starts over). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Period;
+
+	/** Only for a finished period: when it started and ended. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString StartsAt;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString EndsAt;
+};
+
+/** A finished period of a leaderboard that starts over. */
+USTRUCT(BlueprintType)
+struct KRTUWORKS_API FKrtuworksLeaderboardPeriod
+{
+	GENERATED_BODY()
+
+	/** The key to read it with: 2026-12-07, 2026-W50, 2026-12 or a season's key. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Period;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString StartsAt;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString EndsAt;
+
+	/** Rows the board held when the period ended, and rows kept (the first 1000). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	int64 Entries = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	int64 Archived = 0;
+};
+
+/** The finished periods of a leaderboard, the latest first. */
+USTRUCT(BlueprintType)
+struct KRTUWORKS_API FKrtuworksLeaderboardPeriods
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Key;
+
+	/** NONE for a board that never starts over. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString ResetKind;
+
+	/** The period the board is in now (empty between two seasons). */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	FString Current;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	int64 Total = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	TArray<FKrtuworksLeaderboardPeriod> Periods;
 };
 
 /** One of the player's bug reports as the player sees it (never the notes, the assignee or the labels). */
@@ -422,6 +489,10 @@ struct KRTUWORKS_API FKrtuworksCrashedLastTime
 	/** Two launches in a row ended so within their first 30 seconds: the game may start in a safe mode. */
 	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
 	bool bCrashLoop = false;
+
+	/** Judged after the start (a relaunch within 30 seconds of the crash): the moment to ask "What happened?" has passed. */
+	UPROPERTY(BlueprintReadOnly, Category = "Krtuworks")
+	bool bLate = false;
 };
 
 USTRUCT(BlueprintType)

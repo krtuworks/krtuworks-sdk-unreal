@@ -34,7 +34,7 @@ bool isUuidV7(const std::string& text)
     return std::regex_match(text, pattern);
 }
 
-bool isSlug(const std::string& text)
+bool isAppSlug(const std::string& text)
 {
     static const std::regex pattern("^[a-z0-9][a-z0-9-]{0,62}$");
     return std::regex_match(text, pattern);
@@ -45,7 +45,7 @@ ServerBots::ServerBots(std::shared_ptr<HttpTransport> http, std::string slug, Se
     : state_(std::make_unique<State>())
 {
     if (!http) throw std::invalid_argument("ServerBots: no transport");
-    if (!isSlug(slug)) throw std::invalid_argument("ServerBots: the app slug is not valid");
+    if (!isAppSlug(slug)) throw std::invalid_argument("ServerBots: the app slug is not valid");
     if (credential.clientId.empty() || credential.clientSecret.empty()) throw std::invalid_argument("ServerBots: no server credential");
     while (!idOrigin.empty() && idOrigin.back() == '/') idOrigin.pop_back();
     while (!devOrigin.empty() && devOrigin.back() == '/') devOrigin.pop_back();

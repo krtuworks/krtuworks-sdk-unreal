@@ -174,6 +174,14 @@ LeaderboardView LeaderboardView::fromJson(const Json& json)
     view.details = typesBytesOf(json, "details");
     view.rank = json.getInt("rank");
     view.entries = json.getInt("entries").value_or(0);
+    const Json& reset = json["reset"];
+    if (reset.isObject())
+    {
+        view.resetKind = typesStringOr(reset, "kind");
+        view.resetTrack = reset.getString("track");
+        view.resetAllTimeKey = typesStringOr(reset, "allTimeKey");
+        view.resetPeriod = reset.getString("period");
+    }
     return view;
 }
 
@@ -187,6 +195,7 @@ LeaderboardEntry LeaderboardEntry::fromJson(const Json& json)
     entry.details = typesBytesOf(json, "details");
     entry.updatedAt = typesStringOr(json, "updatedAt");
     entry.you = json.getBool("you").value_or(false);
+    entry.deleted = json.getBool("deleted").value_or(false);
     return entry;
 }
 
@@ -202,7 +211,39 @@ LeaderboardPage LeaderboardPage::fromJson(const Json& json)
     {
         if (item.isObject()) page.entries.push_back(LeaderboardEntry::fromJson(item));
     }
+    page.resetKind = typesStringOr(json, "resetKind");
+    page.allTimeKey = json.getString("allTimeKey");
+    page.period = json.getString("period");
+    page.startsAt = json.getString("startsAt");
+    page.endsAt = json.getString("endsAt");
+    page.periodEntries = json.getInt("periodEntries");
     return page;
+}
+
+LeaderboardPeriod LeaderboardPeriod::fromJson(const Json& json)
+{
+    LeaderboardPeriod item;
+    item.period = typesStringOr(json, "period");
+    item.startsAt = typesStringOr(json, "startsAt");
+    item.endsAt = typesStringOr(json, "endsAt");
+    item.entries = json.getInt("entries").value_or(0);
+    item.archived = json.getInt("archived").value_or(0);
+    return item;
+}
+
+LeaderboardPeriods LeaderboardPeriods::fromJson(const Json& json)
+{
+    LeaderboardPeriods out;
+    out.key = typesStringOr(json, "key");
+    out.resetKind = typesStringOr(json, "resetKind");
+    out.allTimeKey = json.getString("allTimeKey");
+    out.current = json.getString("current");
+    out.total = json.getInt("total").value_or(0);
+    for (const auto& item : json["periods"].items())
+    {
+        if (item.isObject()) out.periods.push_back(LeaderboardPeriod::fromJson(item));
+    }
+    return out;
 }
 
 Experiment Experiment::fromJson(const Json& json)

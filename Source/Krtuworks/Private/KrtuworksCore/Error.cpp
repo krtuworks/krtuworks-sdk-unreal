@@ -1,6 +1,10 @@
 #include "KrtuworksCore/Error.h"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
+
+#include "ContractData.h"
 
 namespace krtu
 {
@@ -16,8 +20,7 @@ Error::Error(std::string code, std::string message, int status, std::optional<do
 
 bool Error::isWaitingCode(const std::string& code) noexcept
 {
-    return code == "app_suspended" || code == "account_merged" || code == "account_merging" || code == "sanctioned" || code == "account_deletion_pending" || code == "switched_off" ||
-           code == "module_disabled";
+    return std::find(std::begin(contract::waitingCodes), std::end(contract::waitingCodes), code) != std::end(contract::waitingCodes);
 }
 
 bool Error::waiting() const

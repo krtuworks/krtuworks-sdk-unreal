@@ -2,6 +2,7 @@
 
 #include "KrtuworksCore/Export.h"
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -15,6 +16,7 @@
 
 #include "KrtuworksCore/Error.h"
 #include "KrtuworksCore/Json.h"
+#include "KrtuworksCore/StudioServerTypes.h"
 #include "KrtuworksCore/Types.h"
 
 namespace krtu
@@ -72,6 +74,13 @@ public:
     /// Plays as a guest on this device; a new guest needs the age screen's answers (birth date `yyyy-MM-dd`,
     /// currentTerms). On Steam (games only) the Steam account's player.
     Player signInAsGuest(const std::optional<std::string>& birthDate = std::nullopt, const std::optional<std::string>& acceptedTerms = std::nullopt);
+    /// Starts again as a new guest after `signInAsGuest` was refused with `device_key_refused` (the server would not open this device's guest and the
+    /// player chose to leave it): the device's key is dropped, the next `signInAsGuest` is a new guest and needs the age screen. The old guest account
+    /// stays on the server (a Krtuworks ID linked to it still opens it), and what the device kept for it stays on the device. Pass `details()["keyThumbprint"]` and
+    /// `details()["keyAttempt"]` of that error as `refusedKey` and `refusedAttempt` when the choice was made on a screen that may have stood open while another client moved on:
+    /// the key is dropped only while the device still holds that key and nothing tried it after that refusal (a guest opened with it, a newer refusal), otherwise nothing changes
+    /// and the next `signInAsGuest` takes up the guest the device has now. Without them the last refusal this client threw is used.
+    void startNewGuest(const std::optional<std::string>& refusedKey = std::nullopt, const std::optional<std::int64_t>& refusedAttempt = std::nullopt);
     /// Desktop sign-in with Krtuworks ID (RFC 8252): `openBrowser(url)` opens the system browser; the call
     /// returns when it came back to this app. A guest playing here is carried along unless `carryGuest` is false;
     /// if the guest cannot be carried (offline, refused) nothing starts and it throws `guest_carry_failed`.
@@ -91,7 +100,8 @@ public:
     Player finishDeviceLink(const DeviceLink& link, const CancelToken& cancel = CancelToken());
     /// Sends what is queued, ends the session and forgets the player. Whom it signs out is fixed when it starts: a player who signs in while the queue is being sent stays signed in, with their session.
     void signOut();
-    /// Waits for the work that follows a player's arrival (tests, or a game that wants to know it is done).
+    /// Waits for the work that follows a player's arrival (tests, or a game that wants to know it is done), and for the arrival of a sign-in that work makes
+    /// (the launch's own sign-in with the game service). Called from an identity listener or the SDK's own worker, it does not wait for the work that called it.
     void ready();
 
     // ── Telemetry ────────────────────────────────────────────────────────
@@ -161,6 +171,10 @@ public:
     /// How the last launch ended when it ended without closing in front of the player; nothing after a clean end.
     /// It is reported (out of memory) only with the low-memory evidence in its marker, otherwise only told here.
     std::optional<CrashedLastTime> crashedLastTime() const;
+    /// Called for an earlier launch's crash found some seconds into this run (`late` is true): the launch was still seen alive when this one started (a
+    /// relaunch within 30 seconds of its end) and was judged once its time was up. The moment to ask the player or to start in a safe mode has passed. A
+    /// crash `crashedLastTime` already knew from the start is not told again. Called on a thread of the SDK's own; it must not wait for the SDK.
+    void setCrashedLateHandler(std::function<void(const CrashedLastTime&)> handler);
     /// What the engine layer lines its own capture up with (read it about once a second).
     CrashSetup crashSetup() const;
     /// Whose a crash is, read where it happens (any thread): put it in CrashInput::context when the report is made later.
@@ -202,7 +216,12 @@ public:
     std::vector<LeaderboardView> getLeaderboards(const std::optional<std::string>& locale = std::nullopt);
     /// A leaderboard's rows in its order. `scope`: `global` reads from `offset`; `around` centres the page on the
     /// player (offset 0). `limit` is 1 to 100. Names are Krtuworks usernames.
-    LeaderboardPage getLeaderboardEntries(const std::string& key, const std::string& scope = "global", int limit = 25, int offset = 0);
+    /// `period` names a finished period of a board that starts over (from getLeaderboardPeriods): its archived top
+    /// 1000; nothing reads the current one. std::invalid_argument for an empty period.
+    LeaderboardPage getLeaderboardEntries(const std::string& key, const std::string& scope = "global", int limit = 25, int offset = 0,
+                                          const std::optional<std::string>& period = std::nullopt);
+    /// The finished periods of a board that starts over (a board that never does has none), the latest first; `limit` is 1 to 100.
+    LeaderboardPeriods getLeaderboardPeriods(const std::string& key, int limit = 25, int offset = 0);
     /// Unlocks an achievement here (kept until the server has it) and on the platform when its id there is known.
     void unlockAchievement(const std::string& key);
     /// The app's stats and achievements with the player's values (names in the SDK's locale where the app has them).
@@ -217,6 +236,18 @@ public:
     /// achievements line up at once); refused, it is never asked again (the account site at id.krtuworks.com/apps
     /// changes either). Nothing waiting: throws `consent_not_pending`, nothing sent.
     PlatformLink answerPlatformConsent(bool allow);
+    /// Signs in as the Krtuworks ID the phone's game identity (Game Center on iOS, Play Games on Android) is linked to,
+    /// with the proof the identity bridge of the options makes. Throws `platform_identity_unavailable` (no bridge, or the
+    /// player is not signed in to the game service), `platform_identity_not_linked` (no Krtuworks ID is linked: sign in
+    /// with the Krtuworks ID page instead) or `platform_identity_not_configured` (the studio did not set this provider up).
+    Player signInWithPlatform();
+    /// The platform accounts the player mirrors with in this app (`GET /v1/me/platform-links`).
+    std::vector<PlatformLink> platformLinks();
+    /// The player's answer for the platform account `platformAccountId` waiting for it; the link as it stands after.
+    /// Needs the open session (the account must be the one it proved).
+    PlatformLink answerPlatformLinkConsent(const std::string& platform, const std::string& platformAccountId, bool allow);
+    /// Removes the player's platform account from every app of the player; true when it was removed. Needs the open session.
+    bool removePlatformLink(const std::string& platform, const std::string& platformAccountId);
     /// Called at a player's arrival when the Steam account the session proved is not mirrored and the game
     /// should say why: PENDING_CONSENT (ask the player, then answerPlatformConsent), LIMIT (a game uses at most
     /// two Steam accounts: remove one at id.krtuworks.com/apps), MISMATCH (the account belongs to another
@@ -251,7 +282,7 @@ public:
 
     // ── Economy ──────────────────────────────────────────────────────────
 
-    /// `GET /v1/me/economy`: the player's slots, waiting abilities, wallets (balances as decimal text: show them as they are,
+    /// `GET /v1/me/economy`: the player's slots, waiting slot items, wallets (balances as decimal text: show them as they are,
     /// never do arithmetic on them), what they own and the season. Kept on this device for offline showing.
     EconomyInventory economyInventory();
     /// The copy of the inventory kept on this device (`stale` true: for showing only), or nothing when there is none for this player.
@@ -281,13 +312,100 @@ public:
     Purchase getPurchase(const std::string& purchaseId);
     /// The player's purchases, newest first (`limit` 1-50).
     std::vector<Purchase> purchases(int limit = 20);
-    /// Buys an ability with tokens into the empty slot `index` (the number the player sees), for the slot version the last
-    /// inventory read showed (read first when this player has none kept). A slot version is filled once: a repeat of a
+    /// Buys a slot item with currency into the empty slot `index` (the number the player sees) of the slot group `group` (a slot is its group
+    /// and its number), for the slot version the last inventory read showed (read first when this player has none kept). A slot version is filled once: a repeat of a
     /// fill whose answer was lost is answered `replayed` and charged nothing. `slot_version_stale` reads the inventory
     /// again before it is thrown. std::invalid_argument for a slot the inventory does not have.
-    SlotFillResult fillSlot(int index, const std::string& itemKey);
+    SlotFillResult fillSlot(int index, const std::string& itemKey, const std::string& group = "default");
+    /// The player pays an item's price in currency (`POST /v1/me/economy/items/{key}/buy`). `qty` (1 or more, default 1) is for a
+    /// consumable item; a permanent item is bought once (`already_owned`). The call gets one request id; when its answer is lost it is
+    /// sent again with the same id, so the server charges once and answers the stored result (`replayed`). The kept inventory is read
+    /// again afterwards, so the change handler shows the balance and the count as they are now. std::invalid_argument for a `qty` below 1.
+    ItemBuyResult buyItem(const std::string& itemKey, std::optional<int> qty = std::nullopt);
+    /// The player uses up `qty` of a consumable item they hold (`POST /v1/me/economy/items/{key}/consume`); sent again with the same
+    /// request id when its answer is lost, like buyItem. std::invalid_argument for a `qty` below 1.
+    ItemConsumeResult consume(const std::string& itemKey, int qty);
+    /// Every choice an ordered order offers (`WAIT`, `REFUND`) and every record of the store's refund sheet a game reports; a value outside them is refused with
+    /// std::invalid_argument and nothing is sent.
+    static const std::vector<std::string>& orderedChoices();
+    static const std::vector<std::string>& refundPageEvents();
+    /// The player's ordered orders (products prepared by hand after payment) of this app and environment, newest first (`GET /v1/me/economy/ordered`, at most 50).
+    std::vector<OrderedOrder> orderedOrders();
+    /// `WAIT` (changeable) or `REFUND` (final) once the extra days passed. A choice the order does not offer now throws `choice_not_offered`; the error's details `choices` names what is open.
+    OrderedChange chooseOrdered(const std::string& id, const std::string& choice);
+    /// The player allows (or withdraws) the store being told the order was not delivered; a store that does not ask throws `consent_not_asked`.
+    OrderedChange setOrderedRefundConsent(const std::string& id, bool consent);
+    /// Reports what happened on the store's own refund sheet, which the game opens itself (RefundPageEvent). A store the server refunds itself throws
+    /// `refund_page_not_used`; `CANCELED` with no open sheet throws `refund_page_not_open`.
+    OrderedOrder reportOrderedRefundPage(const std::string& id, const std::string& event);
     /// Blocks until this launch's settling of unfinished purchases has run (tests and tools; a game does not need it).
     void waitPurchaseRecovery();
+
+    // ── Mobile store and ads (iOS and Android; the bridges come in Options) ──
+
+    /// `purchase`, `syncPurchase` and the catalog also serve a phone's store: with a store bridge `purchase` opens the purchase on
+    /// the server, buys in the store, sends the transaction and finishes it with the server's receipt, and ends `COMPLETED`,
+    /// `CANCELED` (the player closed the store's sheet; nothing is sent), `AWAITING_APPROVAL` (the store waits for someone's
+    /// approval) or `PENDING` (the next launch settles it). A transaction that got no receipt stays unfinished in the store and
+    /// is sent again at every launch. Without a bridge, or off a phone, they throw `platform_not_supported`; server codes such as
+    /// `store_not_configured` come through unchanged so the game can show "purchases are not available yet".
+    ///
+    /// The store's own products (`CatalogProduct::storeProductId`) with the store's prices. Throws `platform_not_supported` without a store bridge.
+    std::vector<StoreProduct> storeProducts();
+    /// The store's country; empty when it does not tell.
+    std::string storeStorefront();
+    /// Sends a store transaction for a purchase (`POST /v1/me/economy/purchases/:id/proof`) and, when the server's answer carries
+    /// its receipt, finishes the transaction. `purchase` does this itself; this is for a game that buys through its own store code.
+    Purchase submitStoreProof(const std::string& purchaseId, const StoreProof& proof);
+    /// Sends the store's unfinished and past transactions to the server (a new device, a reinstall) and finishes the ones it grants.
+    std::vector<StoreRestoreEntry> restoreStorePurchases();
+    /// A purchase sold twice (`Purchase::duplicate` action `REQUEST_REFUND`): opens the store's refund request, only on the player's action.
+    Purchase beginStoreRefundRequest(const std::string& purchaseId);
+    /// Called once per purchase and launch when a purchase was sold twice and the player can ask the store for the money back
+    /// (from the SDK's thread, as a call of the player it is for). The game opens its window; it does not open the store's request itself.
+    void setDuplicatePurchaseHandler(std::function<void(const Purchase&)> handler);
+
+    /// The player's ad status with the placements and the boost offers. Throws `platform_not_supported` off a phone.
+    AdsStatus adsStatus();
+    /// The state of one of the player's rewarded tickets (the id of `AdResult::ticketId` or `AdOffer::ticketId`), so a game learns from the
+    /// ticket itself whether its reward was paid. Throws `ticket_not_found` when the player has no such ticket.
+    AdTicket adsTicket(const std::string& ticketId);
+    /// Whether the network's consent rules ask the game to offer a privacy settings entry. Throws `platform_not_supported` off a phone.
+    bool adsPrivacyOptionsRequired();
+    /// Shows the network's privacy options form, only on the player's action; false when no form was shown.
+    bool showAdsPrivacyOptions();
+    /// Reports a moment of the game (a level end, a result screen) to a full-screen placement. When the server says an ad is due, the
+    /// right is claimed and the ad is shown once; a moment that is not due is `Unavailable` with the reason `no_show`. The same `momentId`
+    /// is one moment however often or from wherever it is reported: give each moment an id of its own. `Unavailable` takes no right.
+    AdResult adsMoment(const std::string& placement, const std::string& momentId);
+    /// The player asks for the fixed reward of a rewarded placement: the server issues a ticket (it counts against the placement's daily
+    /// limit from here on, whether or not the ad shows), the ad is shown with the ad unit and verification data of the ticket, and the
+    /// outcome is reported. The reward is paid by the server after the ad network confirms the ad to it: read the inventory afterwards.
+    /// An ad that cannot be shown is a result, not an exception. `Unavailable` takes no ticket.
+    AdResult showRewardedAd(const std::string& placement);
+    /// Starts the ad of a boost the app's server announced (`AdOffer::ticketId` of adsStatus): the ticket is claimed (used up whether or not
+    /// the ad opens), the ad is shown as for showRewardedAd and the outcome is reported. Start it before `AdOffer::startBy`.
+    AdResult showBoostAd(const std::string& ticketId);
+    /// What this build can show (the ad bridge's own report; a bridge that is only an IAdsBridge serves full-screen and rewarded ads of AdMob; none without a bridge).
+    std::vector<AdCapability> adsCapabilities();
+    /// The app opened (`ColdStart`: once when the game starts; `Foreground`: when it comes back) and the placement is an app-open one. Nothing is asked of
+    /// the server while another ad is on screen, within the quiet time after one closed, or within the cooldown of the last app-open request; after that
+    /// the server decides (its own interval in hours, never the first app open of an account, none while the account is in the full-screen ad-free first period, never together with a full-screen ad). `Unavailable` takes no right.
+    AdResult adsAppOpen(const std::string& placement, AppOpenTrigger trigger);
+    /// Shows the banner of a banner placement. A banner is outside every frequency cap: nothing is reported or claimed, and it may stay up while a
+    /// full-screen ad opens. Showing one again replaces it.
+    AdResult showBannerAd(const std::string& placement, BannerPosition position = BannerPosition::Bottom);
+    /// Hides (it can be shown again) or removes the placement's banner and reports the impressions the network counted. False when it had none.
+    bool hideBannerAd(const std::string& placement);
+    bool destroyBannerAd(const std::string& placement);
+    /// The screen size changed (a rotation, a window resize): every banner shown is laid out again. Asks nothing of the server.
+    void adsScreenSizeChanged();
+    /// Checks the banners on screen against the server's ad state and the network's consent and takes down the ones that may no longer show
+    /// (the age rule or the app's switch turned ads off, an ad-free right began, consent was withdrawn). The SDK calls it when the inventory changes
+    /// and after the privacy options form; a game calls it when it returns to the foreground. Does nothing while no banner is up.
+    void refreshBannerAds();
+    /// The app-open cooldown (default 30 s) and the quiet time after another ad closed (default 10 s).
+    void setAdsAppOpenTimes(std::chrono::milliseconds cooldown, std::chrono::milliseconds quiet);
 
     // ── Announcements ────────────────────────────────────────────────────
 
@@ -430,6 +548,23 @@ public:
     void sessionRound();
     /// Sends again the saves a refusal left waiting (same upload id, same bytes); what became of each.
     std::vector<ResumedUpload> resumeFiles();
+    // ── The studio's own server ──────────────────────────────────────────
+
+    /// The narrow token of the player who plays now (Krtuworks ID's `/v1/server-token`): short-lived, valid only at the studio's own server, kept until 30
+    /// seconds before it ends. Throws `signed_out`, `context_changed`, or the server's error (`server_audience_not_set` while the studio has not declared its server).
+    std::string studioServerToken();
+    /// Calls the studio's server at `url` (https; http only for localhost) with the narrow token of the player the call is for. The server's status is the answer,
+    /// whatever it is; a 401 makes the next call fetch a new token and is not repeated. Throws `context_changed` when the player changed (nothing is sent, or the
+    /// answer is dropped), `invalid_request` for a wrong address or request.
+    StudioAnswer studioServerRequest(const std::string& url, const StudioRequest& request);
+    /// This device's proof of a challenge the studio's server made (1 to 200 characters of `A-Za-z0-9._~-`, else `invalid_request`). The key is made on first use and
+    /// belongs to the device, not to a player.
+    StudioDeviceProof studioDeviceProof(const std::string& challenge);
+    /// The device key's thumbprint (RFC 7638).
+    std::string studioDeviceId();
+    /// The platform's proof that the player holds the game, for the studio's server to pass on; a new one each call. Throws `licence_proof_unavailable`.
+    StudioLicenceProof studioLicenceProof();
+
     /// How far the server's clock is ahead of this device's, as the SDK last learned it; nothing before the first answer.
     std::optional<std::int64_t> serverOffsetMs() const;
     /// The app went to the background or came back.
@@ -441,6 +576,9 @@ public:
     void tick();
     /// Stops the SDK: the level in play ends as a quit, the session ends, what waits is written to the store.
     void shutdown();
+    /// Cuts the network under a `shutdown` that is still going on when the host cannot wait for it any longer (the engine is quitting and the HTTP
+    /// module goes away): what was not sent stays in the store for the next launch.
+    void closeNetwork();
 
 private:
     struct Impl;

@@ -6,7 +6,9 @@
 #include <memory>
 #include <stdexcept>
 
+#include "ContractData.h"
 #include "KrtuworksCore/Crypto.h"
+#include "Text.h"
 
 namespace krtu::detail
 {
@@ -314,28 +316,12 @@ MomentScope::~MomentScope()
     boundCall = before_;
 }
 
-std::string firstUnits(const std::string& text, std::size_t count)
-{
-    std::size_t units = 0;
-    std::size_t i = 0;
-    while (i < text.size())
-    {
-        const auto b = static_cast<unsigned char>(text[i]);
-        const std::size_t width = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
-        const std::size_t take = b >= 0xF0 ? 2 : 1;
-        if (units + take > count) break;
-        units += take;
-        i += width;
-    }
-    return text.substr(0, (std::min)(i, text.size()));
-}
-
 namespace
 {
 std::optional<std::string> deviceText(const std::optional<std::string>& value, std::size_t max)
 {
     if (!value) return std::nullopt;
-    auto text = firstUnits(trimSpace(*value), max);
+    auto text = clipText(trimSpace(*value), max);
     text = trimSpace(text);
     if (text.empty()) return std::nullopt;
     return text;
@@ -382,7 +368,7 @@ Json orNull(const std::optional<std::string>& value)
 
 // ── Concurrency ─────────────────────────────────────────────────────────
 
-std::unique_lock<std::mutex> NamedLocks::take(const std::string& name)
+std::unique_lock<std::mutex> NamedLocks::inProcess(const std::string& name)
 {
     static std::mutex registryMutex;
     static std::map<std::string, std::unique_ptr<std::mutex>> registry;
@@ -394,6 +380,18 @@ std::unique_lock<std::mutex> NamedLocks::take(const std::string& name)
         gate = slot.get();
     }
     return std::unique_lock<std::mutex>(*gate);
+}
+
+SharedLock NamedLocks::take(const std::string& name, const std::shared_ptr<ProcessScope>& scope)
+{
+    auto held = inProcess(name);
+    auto shared = scope ? scope->take(name) : std::unique_ptr<ProcessHold>();
+    return SharedLock(std::move(held), std::move(shared));
+}
+
+SharedLock NamedLocks::take(const std::string& name, KeyValueStore& store)
+{
+    return take(name, store.processScope());
 }
 
 Worker::Worker() : thread_([this] { loop(); })
@@ -422,6 +420,12 @@ void Worker::drain()
     std::unique_lock<std::mutex> lock(mutex_);
     const auto target = posted_;
     done_.wait(lock, [this, target] { return finished_ >= target; });
+}
+
+std::uint64_t Worker::postedSoFar()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return posted_;
 }
 
 void Worker::stop()
@@ -613,6 +617,7 @@ Resolved Resolved::from(const Options& o)
     if (o.device) r.device = cleanDevice(*o.device);
     r.locale = deviceText(o.locale, 35);
     r.sessions = o.sessions;
+    r.autoPlatformSignIn = o.autoPlatformSignIn;
     r.positionSampleSeconds = o.positionSampleSeconds;
     r.delay = o.delay ? o.delay : [](std::chrono::milliseconds duration, const CancelToken& cancel) { sleepFor(duration, cancel); };
     r.pendingFillMaxAgeMs = o.pendingFillMaxAgeMs;
@@ -624,14 +629,9 @@ Resolved Resolved::from(const Options& o)
 
 std::string moduleOf(const std::string& eventType)
 {
-    static const std::map<std::string, std::string> families = {
-        {"screen_view", "ui"}, {"button", "ui"},           {"tutorial", "ui"},           {"progression", "progression"},
-        {"death", "combat"},   {"damage", "combat"},       {"economy", "economy"},       {"balance", "economy"},
-        {"item", "items"},     {"interaction", "items"},   {"performance", "performance"}, {"settings", "settings"},
-        {"error", "errors"},   {"position_sample", "positions"},
-    };
-    const auto found = families.find(eventType);
-    return found == families.end() ? "customEvents" : found->second;
+    for (const auto& family : contract::familyModules)
+        if (eventType == family.key) return family.value;
+    return "customEvents";
 }
 
 void quietly(const std::function<void()>& work)

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -159,55 +160,110 @@ std::vector<std::string> StdFileSystem::list()
 
 // ── FileStore ───────────────────────────────────────────────────────────
 
-FileStore::FileStore(std::shared_ptr<FileSystem> files) : files_(std::move(files))
+FileStore::FileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<ProcessScope> scope) : files_(std::move(files)), scope_(scope ? std::move(scope) : ProcessScope::single())
 {
     if (!files_) throw std::invalid_argument("a file store needs a file system");
 }
 
-std::string FileStore::fileNameOf(const std::string& key)
+namespace
+{
+constexpr const char hashedNamePrefix[] = "h-";
+
+std::string legacyNameOf(const std::string& key)
 {
     return base64Url(key) + ".v";
 }
 
+std::string keyNameOf(const std::string& valueName)
+{
+    return valueName.substr(0, valueName.size() - 2) + ".k";
+}
+}  // namespace
+
+std::string FileStore::fileNameOf(const std::string& key)
+{
+    if (key.size() <= longKeyChars) return legacyNameOf(key);
+    return hashedNamePrefix + toHex(sha256(key)) + ".v";
+}
+
+std::optional<std::string> FileStore::readFile(const std::string& key)
+{
+    auto bytes = files_->read(fileNameOf(key));
+    if (!bytes && key.size() > longKeyChars) bytes = files_->read(legacyNameOf(key));
+    return bytes;
+}
+
+void FileStore::writeFile(const std::string& key, const std::string& bytes)
+{
+    const auto name = fileNameOf(key);
+    if (key.size() <= longKeyChars)
+    {
+        files_->writeAtomic(name, bytes, true);
+        return;
+    }
+    // The key goes first: a file that is not told apart from the others by a key is never listed.
+    files_->writeAtomic(keyNameOf(name), key, true);
+    files_->writeAtomic(name, bytes, true);
+    files_->remove(legacyNameOf(key));
+}
+
+void FileStore::removeFile(const std::string& key)
+{
+    const auto name = fileNameOf(key);
+    files_->remove(name);
+    if (key.size() <= longKeyChars) return;
+    files_->remove(keyNameOf(name));
+    files_->remove(legacyNameOf(key));
+}
+
 std::optional<std::string> FileStore::get(const std::string& key)
 {
-    return files_->read(fileNameOf(key));
+    return readFile(key);
 }
 
 void FileStore::set(const std::string& key, const std::string& value)
 {
-    files_->writeAtomic(fileNameOf(key), value, true);
+    writeFile(key, value);
 }
 
 void FileStore::remove(const std::string& key)
 {
-    files_->remove(fileNameOf(key));
+    removeFile(key);
 }
 
 std::vector<std::string> FileStore::keys(const std::string& prefix)
 {
-    std::vector<std::string> out;
+    std::set<std::string> found;
     for (const auto& name : files_->list())
     {
         if (name.size() < 2 || name.compare(name.size() - 2, 2, ".v") != 0) continue;
         try
         {
+            if (name.compare(0, 2, hashedNamePrefix) == 0)
+            {
+                // A long key's file: the key is beside it, and must hash to the name (a stray file is not the store's).
+                const auto key = files_->read(keyNameOf(name));
+                if (key && key->size() > longKeyChars && fileNameOf(*key) == name && storeStartsWith(*key, prefix)) found.insert(*key);
+                continue;
+            }
             auto key = fromBase64Url(std::string_view(name).substr(0, name.size() - 2));
-            if (storeStartsWith(key, prefix)) out.push_back(std::move(key));
+            if (storeStartsWith(key, prefix)) found.insert(std::move(key));
         }
         catch (const std::invalid_argument&)
         {
             // Not one of the store's files.
         }
     }
-    return out;
+    return std::vector<std::string>(found.begin(), found.end());
 }
 
 // ── SealedFileStore ─────────────────────────────────────────────────────
 
-SealedFileStore::SealedFileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<MasterKey> master) : FileStore(std::move(files)), master_(std::move(master))
+SealedFileStore::SealedFileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<MasterKey> master, std::shared_ptr<ProcessScope> scope)
+    : FileStore(std::move(files), scope), master_(std::move(master))
 {
     if (!master_) throw std::invalid_argument("a sealed store needs a master key");
+    if (!scope) throw std::invalid_argument("a sealed store names its process scope");
 }
 
 bool SealedFileStore::loadKeys()
@@ -231,19 +287,18 @@ void SealedFileStore::set(const std::string& key, const std::string& value)
     if (!loadKeys()) throw Error("secret_storage_unavailable", "The platform's secret storage is not available.");
     const auto iv = randomBytes(16);
     const auto ciphertext = aes256CbcEncrypt(encKey_, iv, value);
-    files_->writeAtomic(fileNameOf(key), iv + ciphertext + tagOf(key, iv, ciphertext), true);
+    writeFile(key, iv + ciphertext + tagOf(key, iv, ciphertext));
 }
 
 std::optional<std::string> SealedFileStore::get(const std::string& key)
 {
-    const auto name = fileNameOf(key);
-    const auto sealedBytes = files_->read(name);
+    const auto sealedBytes = readFile(key);
     if (!sealedBytes) return std::nullopt;
     // The platform's storage not answering now (a locked Keychain) is not a reason to lose the secret.
     if (!loadKeys()) return std::nullopt;
     if (sealedBytes->size() < 16 + 16 + 32)
     {
-        files_->remove(name);
+        removeFile(key);
         return std::nullopt;
     }
     const auto iv = sealedBytes->substr(0, 16);
@@ -251,11 +306,11 @@ std::optional<std::string> SealedFileStore::get(const std::string& key)
     const auto tag = sealedBytes->substr(sealedBytes->size() - 32);
     if (!fixedTimeEquals(tagOf(key, iv, ciphertext), tag))
     {
-        files_->remove(name);
+        removeFile(key);
         return std::nullopt;
     }
     auto plain = aes256CbcDecrypt(encKey_, iv, ciphertext);
-    if (!plain) files_->remove(name);
+    if (!plain) removeFile(key);
     return plain;
 }
 

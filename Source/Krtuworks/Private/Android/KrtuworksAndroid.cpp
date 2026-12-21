@@ -154,7 +154,7 @@ namespace KrtuworksPlatform
 			throw std::runtime_error("the app's no-backup folder is not available");
 		}
 		const std::string Root = *NoBackup + "/krtuworks";
-		return std::make_shared<krtu::SealedFileStore>(std::make_shared<krtu::StdFileSystem>(Root + "/secrets"), std::make_shared<FKeystoreMasterKey>(std::make_shared<krtu::StdFileSystem>(Root)));
+		return std::make_shared<krtu::SealedFileStore>(std::make_shared<krtu::StdFileSystem>(Root + "/secrets"), std::make_shared<FKeystoreMasterKey>(std::make_shared<krtu::StdFileSystem>(Root)), krtu::ProcessScope::single());
 	}
 
 	bool SignsInOnPhone()

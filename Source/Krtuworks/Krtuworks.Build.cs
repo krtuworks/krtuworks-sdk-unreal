@@ -17,7 +17,7 @@ public class Krtuworks : ModuleRules
 		bEnableExceptions = true;
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "DeveloperSettings", "SlateCore", "UMG" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "HTTP", "Projects", "ApplicationCore", "EngineSettings", "ImageWrapper", "InputCore", "Slate" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "HTTP", "Projects", "ApplicationCore", "EngineSettings", "ImageWrapper", "InputCore", "Slate", "MovieSceneCapture" });
 		PrivateIncludePaths.Add(Path.Combine(ModuleDirectory, "Private", "KrtuworksCore"));
 
 		if (Target.Platform == UnrealTargetPlatform.Win64)

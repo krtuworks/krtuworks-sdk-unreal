@@ -182,16 +182,41 @@ namespace KrtuworksConvert
 		Out.SortOrder = ToFString(Page.sortOrder);
 		Out.Display = ToFString(Page.display);
 		Out.Total = Page.total;
+		Out.ResetKind = ToFString(Page.resetKind);
+		Out.Period = ToFString(Page.period.value_or(""));
+		Out.StartsAt = ToFString(Page.startsAt.value_or(""));
+		Out.EndsAt = ToFString(Page.endsAt.value_or(""));
 		for (const krtu::LeaderboardEntry& Entry : Page.entries)
 		{
 			FKrtuworksLeaderboardEntry Item;
 			Item.Rank = Entry.rank;
-			Item.Name = ToFString(Entry.name.value_or("Player"));
+			Item.bDeleted = Entry.deleted;
+			Item.Name = ToFString(Entry.deleted ? std::string("Deleted player") : Entry.name.value_or("Player"));
 			Item.Score = Entry.score;
 			Item.Details = ToArray(Entry.details.value_or(""));
 			Item.UpdatedAt = ToFString(Entry.updatedAt);
 			Item.bYou = Entry.you;
 			Out.Entries.Add(Item);
+		}
+		return Out;
+	}
+
+	FKrtuworksLeaderboardPeriods ToLeaderboardPeriods(const krtu::LeaderboardPeriods& Periods)
+	{
+		FKrtuworksLeaderboardPeriods Out;
+		Out.Key = ToFString(Periods.key);
+		Out.ResetKind = ToFString(Periods.resetKind);
+		Out.Current = ToFString(Periods.current.value_or(""));
+		Out.Total = Periods.total;
+		for (const krtu::LeaderboardPeriod& Period : Periods.periods)
+		{
+			FKrtuworksLeaderboardPeriod Item;
+			Item.Period = ToFString(Period.period);
+			Item.StartsAt = ToFString(Period.startsAt);
+			Item.EndsAt = ToFString(Period.endsAt);
+			Item.Entries = Period.entries;
+			Item.Archived = Period.archived;
+			Out.Periods.Add(Item);
 		}
 		return Out;
 	}
@@ -234,6 +259,7 @@ namespace KrtuworksConvert
 		Out.Build = ToFString(Last->build);
 		Out.ReportId = ToFString(Last->reportId.value_or(""));
 		Out.bCrashLoop = Last->crashLoop;
+		Out.bLate = Last->late;
 		return Out;
 	}
 

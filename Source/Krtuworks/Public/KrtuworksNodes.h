@@ -19,6 +19,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksFileReadDone, const FKrtuw
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksProgressReady, const FKrtuworksProgress&, Progress);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksLeaderboardsReady, const TArray<FKrtuworksLeaderboard>&, Leaderboards);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksLeaderboardPageReady, const FKrtuworksLeaderboardPage&, Page);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksLeaderboardPeriodsReady, const FKrtuworksLeaderboardPeriods&, Periods);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKrtuworksJsonReady, const FString&, ResultJson);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksPresenceSet, bool, bApplied, const FString&, Reason);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKrtuworksPresenceVisibleReady, bool, bKnown, bool, bVisible);
@@ -60,8 +61,9 @@ public:
 
 	/**
 	 * Plays as a guest on this device (on Steam, as the Steam account's player). A new guest needs the age
-	 * screen's answers: the birth date (yyyy-MM-dd, 13 or older) and AcceptedTerms (empty = the terms this SDK
-	 * shows, TERMS:v1 PRIVACY:v2). Leave both empty for a device that already played.
+	 * screen's answers: the birth date (yyyy-MM-dd, 13 or older) and AcceptedTerms, the terms the player accepted on the screen the
+	 * game showed (TERMS:v1 PRIVACY:v2 is the current text). A birth date with empty AcceptedTerms is refused with birth_date_required and sends
+	 * nothing: the SDK never accepts terms for the player. Leave both empty for a device that already played.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Sign-in", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
 	static UKrtuworksSignInAsGuest* SignInAsGuest(const UObject* WorldContextObject, const FString& BirthDate, const FString& AcceptedTerms);
@@ -71,6 +73,26 @@ public:
 private:
 	FString BirthDate;
 	FString AcceptedTerms;
+};
+
+UCLASS()
+class KRTUWORKS_API UKrtuworksSignInWithPlatform : public UKrtuworksNode
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksPlayerReady OnSuccess;
+
+	/**
+	 * Signs in as the Krtuworks ID the phone's game identity (Game Center on iOS, Play Games on Android) is linked to,
+	 * without a sign-in page. Fails with platform_identity_not_linked when no Krtuworks ID is linked (use Sign In
+	 * then) and with platform_identity_unavailable when the player is not signed in to the game service.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Sign-in", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
+	static UKrtuworksSignInWithPlatform* SignInWithPlatform(const UObject* WorldContextObject);
+
+	virtual void Activate() override;
 };
 
 UCLASS()
@@ -255,6 +277,32 @@ public:
 };
 
 UCLASS()
+class KRTUWORKS_API UKrtuworksStartNewGuest : public UKrtuworksNode
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksDone OnSuccess;
+
+	/**
+	 * After SignInAsGuest failed with device_key_refused (the server would not open this device's guest and the player chose to
+	 * leave it): drops the device's key, so the next SignInAsGuest is a new guest and needs the age screen's answers. The old guest
+	 * stays on the server (a Krtuworks ID linked to it still opens it), and what the device kept for it stays on the device.
+	 * KeyThumbprint and KeyAttempt are the key and the attempt number the refusal was about (keyThumbprint and keyAttempt in the failure's DetailsJson):
+	 * a screen that stood open while another client moved on, or one older than a later attempt with the key, changes nothing. Empty and negative = the last refusal this client threw.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Sign-in", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
+	static UKrtuworksStartNewGuest* StartNewGuest(const UObject* WorldContextObject, const FString& KeyThumbprint, int64 KeyAttempt = -1);
+
+	virtual void Activate() override;
+
+private:
+	FString KeyThumbprint;
+	int64 KeyAttempt = -1;
+};
+
+UCLASS()
 class KRTUWORKS_API UKrtuworksSaveFile : public UKrtuworksNode
 {
 	GENERATED_BODY()
@@ -371,16 +419,39 @@ public:
 
 	/**
 	 * A leaderboard's rows in its order. Scope: global (from Offset) or around (the page centred on the player,
-	 * Offset 0; a player with no score gets the top). Limit is 1 to 100. Names are Krtuworks usernames.
+	 * Offset 0; a player with no score gets the top). Limit is 1 to 100. Names are Krtuworks usernames. Period names
+	 * a finished period of a board that starts over (from GetLeaderboardPeriods): its archived top 1000; empty reads the current one.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Leaderboards", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
-	static UKrtuworksGetLeaderboardEntries* GetLeaderboardEntries(const UObject* WorldContextObject, const FString& Key, const FString& Scope = TEXT("global"), int32 Limit = 25, int32 Offset = 0);
+	static UKrtuworksGetLeaderboardEntries* GetLeaderboardEntries(const UObject* WorldContextObject, const FString& Key, const FString& Scope = TEXT("global"), int32 Limit = 25, int32 Offset = 0, const FString& Period = TEXT(""));
 
 	virtual void Activate() override;
 
 private:
 	FString Key;
 	FString Scope;
+	int32 Limit = 25;
+	int32 Offset = 0;
+	FString Period;
+};
+
+UCLASS()
+class KRTUWORKS_API UKrtuworksGetLeaderboardPeriods : public UKrtuworksNode
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(BlueprintAssignable)
+	FKrtuworksLeaderboardPeriodsReady OnSuccess;
+
+	/** The finished periods of a board that starts over (a board that never does has none), the latest first. Limit is 1 to 100. */
+	UFUNCTION(BlueprintCallable, Category = "Krtuworks|Leaderboards", meta = (BlueprintInternalUseOnly = "true", WorldContext = "WorldContextObject"))
+	static UKrtuworksGetLeaderboardPeriods* GetLeaderboardPeriods(const UObject* WorldContextObject, const FString& Key, int32 Limit = 25, int32 Offset = 0);
+
+	virtual void Activate() override;
+
+private:
+	FString Key;
 	int32 Limit = 25;
 	int32 Offset = 0;
 };
@@ -583,19 +654,20 @@ public:
  * ownsDlc {key} (a DLC's product key; answers {owns}) · entitlements (the kept licences, answers {entitlements}) · refreshEntitlements
  * (asks the server now, same answer) ·
  * submitScore {key, value, details?: base64} · getLeaderboards {locale?} (answers {leaderboards}) · getLeaderboardEntries
- * {key, scope?, limit?, offset?} (answers {key, scope, total, entries}) · getProfile · updateProfile {fields} · refreshExperiments · getStatus · getTelemetryOptOut ·
+ * {key, scope?, limit?, offset?, period?} (answers {key, scope, total, entries, period?}) · getLeaderboardPeriods {key, limit?, offset?} (answers {key, resetKind, current, total, periods}) · getProfile · updateProfile {fields} · refreshExperiments · getStatus · getTelemetryOptOut ·
  * setTelemetryOptOut {optOut} · syncPlatformAchievements (answers {unlockedHere, toPlatform, toClear, statsImported, statsToPlatform}) · platformLink (answers {platformLink}, null when the
  * session proved no platform account) · answerPlatformConsent {allow} (the player's answer for a Steam account
  * waiting in OnPlatformLinkNotice; answers {platformLink}) · syncPlatformFiles (lines Steam Cloud up with the mirrored
  * slots now; a copy waiting for the player's choice comes through OnPlatformSaveConflict) · requestGuestDeletion · cancelGuestDeletion ·
  * reportCrash {type?, message?, handled?} (a crash the game caught, no picture; answers {reportId}, null when nothing was kept) ·
  * myCrashes (answers {issues}) · crashedLastTime (answers {crashedLastTime}, null after a clean end) · guestDataExport {request?} · reportAvatar {subject, reason, note?} (another player's profile picture:
- * SEXUAL, HATE, VIOLENCE, IMPERSONATION, SPAM or OTHER; answers {already}) · economyInventory (the slots, waiting abilities, wallets with
+ * SEXUAL, HATE, VIOLENCE, IMPERSONATION, SPAM or OTHER; answers {already}) · economyInventory (the slots, waiting slot items, wallets with
  * balances as decimal text, what the player owns, the season) · economyKeptInventory (answers {inventory}, the copy kept on the device, null
  * when there is none) · economyCatalog · purchase {productKey, offerId, language?} (the whole Steam purchase with the overlay; answers
  * {outcome, purchase}: a final status or PENDING) · startPurchase {productKey, offerId, requestId, language?} · sendAuthorization {purchaseId,
  * steamOrderId, authorized} · syncPurchase {purchaseId} · cancelPurchase {purchaseId} · getPurchase {purchaseId} · purchases {limit?}
- * (answers {purchases}) · fillSlot {index, itemKey} (tokens into an empty slot; answers {slot, wallet, instanceId, replayed}). A purchase
+ * (answers {purchases}) · fillSlot {index, itemKey, group?} (tokens into an empty slot of a slot group, default `default`; answers {slot, group, wallet, instanceId, replayed}) · buyItem {itemKey, qty?}
+ * (currency for an item; answers {item, qty, wallet, count, replayed}) · consumeItem {itemKey, qty} (answers {item, consumed, count, replayed}). A purchase
  * whose status is NOT_COMPLETED carries supportUrl: show the player that link.
  */
 UCLASS()

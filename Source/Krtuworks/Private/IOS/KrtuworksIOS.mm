@@ -42,6 +42,12 @@ namespace
 	public:
 		explicit FIosKeychainStore(const std::string& AppId) : Service(IosString("com.krtuworks.sdk." + AppId)) {}
 
+		/** The phone runs one instance of the app. */
+		std::shared_ptr<krtu::ProcessScope> processScope() override
+		{
+			return krtu::ProcessScope::single();
+		}
+
 		std::optional<std::string> get(const std::string& Key) override
 		{
 			NSMutableDictionary* Query = IosQuery(Service, &Key);

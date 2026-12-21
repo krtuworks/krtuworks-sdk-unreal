@@ -12,12 +12,13 @@ constexpr std::int64_t sessionsNever = (std::numeric_limits<std::int64_t>::max)(
 }  // namespace
 
 SessionKeeper::SessionKeeper(const Resolved& opts, Api& api, std::function<std::optional<std::string>()> subject, std::function<std::optional<std::string>()> platformTicket,
-                             std::function<void(const std::string&)> cancelTicket)
+                             std::function<void(const std::string&)> cancelTicket, std::function<std::optional<Json>()> platformProof)
     : opts_(opts),
       api_(api),
       subject_(std::move(subject)),
       platformTicket_(std::move(platformTicket)),
       cancelTicket_(std::move(cancelTicket)),
+      platformProof_(std::move(platformProof)),
       started_(std::chrono::steady_clock::now()), activeSince_(0)
 {
     nextHeartbeatAt_ = sessionsNever;
@@ -178,7 +179,14 @@ std::optional<SessionInfo> SessionKeeper::doOpen()
     if (opts_.locale) body["locale"] = *opts_.locale;
     std::optional<std::string> ticket;
     if (platformTicket_) ticket = platformTicket_();
-    if (ticket) body["platformProof"] = Json::object({{"steamTicket", *ticket}});
+    if (ticket) body["platformProof"] = Json::object({{opts_.traits().ticket->proofField, *ticket}});
+    else if (platformProof_)
+    {
+        // A proof the game service could not make (the player is not signed in to it) leaves the session without one.
+        std::optional<Json> proof;
+        quietly([this, &proof] { proof = platformProof_(); });
+        if (proof && proof->isObject()) body["platformProof"] = std::move(*proof);
+    }
     PlayerCall call;
     call.method = "POST";
     call.json = body;

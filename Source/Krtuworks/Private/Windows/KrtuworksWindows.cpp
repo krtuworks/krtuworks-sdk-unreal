@@ -75,6 +75,6 @@ namespace KrtuworksPlatform
 
 	std::shared_ptr<krtu::KeyValueStore> MakeSecretStore(const std::string& Root, const std::string& AppId)
 	{
-		return std::make_shared<krtu::SealedFileStore>(std::make_shared<krtu::StdFileSystem>(Root + "/secrets"), std::make_shared<FDpapiMasterKey>(std::make_shared<krtu::StdFileSystem>(Root), AppId));
+		return std::make_shared<krtu::SealedFileStore>(std::make_shared<krtu::StdFileSystem>(Root + "/secrets"), std::make_shared<FDpapiMasterKey>(std::make_shared<krtu::StdFileSystem>(Root), AppId), krtu::ProcessScope::sharedFolder(Root + "/secrets"));
 	}
 }

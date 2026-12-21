@@ -29,7 +29,12 @@ ProgressionTracker::ProgressionTracker(KeyValueStore& store, std::string clientI
 
 std::string ProgressionTracker::key() const
 {
-    return "krtu:" + clientId_ + ":levels:" + owner_();
+    return keyOf(owner_());
+}
+
+std::string ProgressionTracker::keyOf(const std::string& owner) const
+{
+    return "krtu:" + clientId_ + ":levels:" + owner;
 }
 
 std::optional<ProgressionTracker::Attempt>& ProgressionTracker::ownedLocked() const
@@ -55,12 +60,18 @@ Json ProgressionTracker::times(const Attempt& attempt, Json into) const
 void ProgressionTracker::start(const LevelRef& level)
 {
     finish("quit", std::nullopt);
-    auto counts = getJson(store_, key()).value_or(Json::object());
-    if (!counts.isObject()) counts = Json::object();
+    const auto countsKey = key();
     const auto reference = progressionRefOf(level);
-    const auto number = counts.getInt(reference).value_or(0) + 1;
-    counts[reference] = number;
-    putJson(store_, key(), counts);
+    std::int64_t number = 0;
+    {
+        // The count of attempts is read and written back under the section of every copy of the game on this store: two copies never give one number twice.
+        const auto held = NamedLocks::take(countsKey + ":lock", store_);
+        auto counts = getJson(store_, countsKey).value_or(Json::object());
+        if (!counts.isObject()) counts = Json::object();
+        number = counts.getInt(reference).value_or(0) + 1;
+        counts[reference] = number;
+        putJson(store_, countsKey, counts);
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
         current_ = Attempt{level, owner_(), number, std::chrono::steady_clock::now(), activeSeconds_(), 0};

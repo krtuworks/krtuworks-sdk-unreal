@@ -16,6 +16,16 @@ enum class EKrtuworksEnvironment : uint8
 };
 
 UENUM()
+enum class EKrtuworksInputModeAfter : uint8
+{
+	/** What the controller reports when the first screen opens (its input mode text); a cursor on screen with no report means game and UI, none means game only. */
+	Automatic,
+	GameOnly,
+	GameAndUI,
+	UIOnly,
+};
+
+UENUM()
 enum class EKrtuworksSignInMode : uint8
 {
 	/** Consoles use a code and an address on another device, iOS and Android the system sheet, everything else the system browser. */
@@ -123,6 +133,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks")
 	bool bSessions = true;
 
+	/** With a Game Center or Play Games bridge, a launch with nobody signed in tries Sign In With Platform once, quietly, before a guest is made; a player who signed out on purpose is not signed back in. */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks")
+	bool bAutoPlatformSignIn = true;
+
 	/** How often SamplePosition tells where the player is, in seconds (1-600). */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks", meta = (ClampMin = "1", ClampMax = "600"))
 	int32 PositionSampleSeconds = 10;
@@ -171,6 +185,13 @@ public:
 	/** Asks the player which save to keep when Steam Cloud holds a different copy than the server. Off when the game handles OnPlatformSaveConflict itself. */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
 	bool bPlatformSaveConflicts = true;
+
+	/**
+	 * The input mode the player gets back when the last screen closes. The engine cannot tell what mode the game had, so Automatic reads the
+	 * controller's input mode text and cursor; a game whose menus need a particular mode sets it here.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")
+	EKrtuworksInputModeAfter InputModeAfterScreens = EKrtuworksInputModeAfter::Automatic;
 
 	/** The "A Select  B Back" row at the bottom of each screen. */
 	UPROPERTY(Config, EditAnywhere, Category = "Krtuworks|Screens")

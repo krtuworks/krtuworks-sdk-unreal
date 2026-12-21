@@ -1,5 +1,6 @@
 #include "KrtuworksScreenshot.h"
 
+#include "Async/Async.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -72,6 +73,17 @@ namespace KrtuworksScreenshot
 			}
 			return Bytes;
 		}
+	}
+
+	void Encode(int32 Width, int32 Height, TArray<FColor> Colors, int32 Quality, TFunction<void(TArray<uint8>)> Done)
+	{
+		// The module is loaded here, on the game thread: loading it from a worker is not safe.
+		FModuleManager::LoadModuleChecked<IImageWrapperModule>(FName(TEXT("ImageWrapper")));
+		const int32 Clamped = FMath::Clamp(Quality, 1, 100);
+		Async(EAsyncExecution::ThreadPool, [Width, Height, Colors = MoveTemp(Colors), Clamped, Done = MoveTemp(Done)]() mutable {
+			TArray<uint8> Bytes = Jpeg(Width, Height, Colors, Clamped);
+			AsyncTask(ENamedThreads::GameThread, [Bytes = MoveTemp(Bytes), Done = MoveTemp(Done)]() mutable { Done(MoveTemp(Bytes)); });
+		});
 	}
 
 	void Capture(int32 Quality, TFunction<void(TArray<uint8>)> Done)

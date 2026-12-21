@@ -8,6 +8,7 @@
 #include <string>
 
 #include "Infrastructure.h"
+#include "OwnerData.h"
 
 namespace krtu::detail
 {
@@ -15,9 +16,14 @@ namespace krtu::detail
 /// game says start, complete, fail, quit, checkpoint and restart; the SDK adds the attempt number (per level
 /// and player, kept across launches), the attempt's wall and active seconds and its deaths. An attempt still
 /// open when the app goes away is told as a quit.
-class ProgressionTracker
+class ProgressionTracker : public OwnerData
 {
 public:
+    /// Levels are kept for whoever plays, the anonymous owner included, and stay with that owner: they are the player's own record on this device.
+    void adoptAnonymous(const std::string&) override {}
+    void merged(const std::string&, const std::string&) override {}
+    void deleted(const std::string& owner) override { store_.remove(keyOf(owner)); }
+
     ProgressionTracker(KeyValueStore& store, std::string clientId, std::function<std::string()> owner, std::function<std::int64_t()> activeSeconds, std::function<void(const Json&)> emit);
 
     void start(const LevelRef& level);
@@ -43,6 +49,7 @@ private:
     };
 
     std::string key() const;
+    std::string keyOf(const std::string& owner) const;
     /// Under `mutex_`: the attempt in play when it is the current player's. One that belongs to another player is
     /// dropped without a word (nothing is told under the new owner); one made before any player moves to the first.
     std::optional<Attempt>& ownedLocked() const;

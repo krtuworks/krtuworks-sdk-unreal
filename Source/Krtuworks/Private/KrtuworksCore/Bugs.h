@@ -10,7 +10,10 @@
 #include <vector>
 
 #include "Api.h"
+#include "OwnerData.h"
 #include "Events.h"
+#include "Refusals.h"
+#include "ToldFixes.h"
 
 namespace krtu::detail
 {
@@ -18,9 +21,13 @@ namespace krtu::detail
 /// kept on the device first and sent when it can be (offline, before the player exists, after a merge), its
 /// screenshot right after it. The body is frozen when the report is made, so sending it again after a lost
 /// answer gets the same report. The last events and log lines are kept in memory only.
-class BugReports
+class BugReports : public OwnerData
 {
 public:
+    void adoptAnonymous(const std::string& player) override { move(anonOwner, player); }
+    void merged(const std::string& previous, const std::string& current) override { move(previous, current); }
+    void deleted(const std::string& owner) override { drop(owner); }
+
     BugReports(const Resolved& opts, KeyValueStore& store, Api& api, std::function<std::string()> owner, std::function<std::optional<std::string>()> subject,
                std::function<bool(const std::string& who, const BugReportView&)> fixedTold);
 
@@ -67,8 +74,6 @@ private:
     /// What a failed send of one report calls for: the report is dropped (true: go on with the next) or kept with a
     /// wait (false: the flush stops).
     bool afterFailure(const Error& e, const std::string& key, const Json& w, std::int64_t now, BugFlushResult& result);
-    void tellFixed(const std::string& who, const std::vector<BugReportView>& reports);
-    void tellFixedLocked(const std::string& who, const std::vector<BugReportView>& reports);
 
     const Resolved& opts_;
     KeyValueStore& store_;
@@ -78,10 +83,8 @@ private:
     /// Tells the game a fix; false when no one listens (the fix then waits for the next look).
     std::function<bool(const std::string& who, const BugReportView&)> fixedTold_;
     std::mutex mutex_;
-    /// One look at a time: two looks at once tell a fix once. Recursive, with `telling_`, so a handler that reads
-    /// the reports again from inside the notice skips telling instead of waiting on itself.
-    std::recursive_mutex tellMutex_;
-    bool telling_ = false;
+    /// The record of the fixes told: the game's callback runs with no section held, and a fix being told is never told again meanwhile.
+    ToldFixes told_;
     /// The history is kept with the owner it was made under; a report takes only its own owner's.
     struct NotedEvent
     {
@@ -104,5 +107,7 @@ private:
     std::optional<NotedFps> lastFps_;
     /// Reports that wait before their next try (in memory: a new launch tries them all again).
     std::map<std::string, std::int64_t> waitUntil_;
+    /// Which report the server refuses for ever (a 500 that no wait changes), so it does not hold up the others.
+    Refusals refusals_{1};
 };
 }  // namespace krtu::detail

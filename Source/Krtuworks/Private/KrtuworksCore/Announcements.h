@@ -1,59 +1,64 @@
 #pragma once
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
-#include <future>
-#include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "AnnouncementsBadges.h"
+#include "OwnerData.h"
+#include "AnnouncementsChecks.h"
+#include "AnnouncementsCopies.h"
+#include "AnnouncementsInboxReads.h"
+#include "AnnouncementsLife.h"
+#include "AnnouncementsMarks.h"
+#include "AnnouncementsModule.h"
+#include "AnnouncementsParse.h"
+#include "AnnouncementsQueue.h"
+#include "AnnouncementsScreen.h"
+#include "AnnouncementsScreens.h"
+#include "AnnouncementsSender.h"
+#include "AnnouncementsTickets.h"
+#include "AnnouncementsTiming.h"
+#include "AnnouncementsWindow.h"
+#include "AnnouncementsWire.h"
 #include "Api.h"
 
 namespace krtu::detail
 {
-class Announcements;
-
-/// Whether the announcements still run, shared with every screen handle: a handle that outlives the SDK does nothing,
-/// and the SDK's stop waits for the screen calls already inside.
-struct AnnouncementsLife
-{
-    std::mutex mutex;
-    std::condition_variable idle;
-    bool alive = true;
-    int calls = 0;
-    Announcements* owner = nullptr;
-};
-
-/// One call of a screen into the announcements: empty (false) once they stopped.
-class AnnouncementsUse
-{
-public:
-    explicit AnnouncementsUse(const std::shared_ptr<AnnouncementsLife>& life);
-    ~AnnouncementsUse();
-    AnnouncementsUse(const AnnouncementsUse&) = delete;
-    AnnouncementsUse& operator=(const AnnouncementsUse&) = delete;
-    explicit operator bool() const noexcept { return owner_ != nullptr; }
-    Announcements* operator->() const noexcept { return owner_; }
-
-private:
-    std::shared_ptr<AnnouncementsLife> life_;
-    Announcements* owner_ = nullptr;
-};
-
 /// The app's announcements, the rules of krtuworks-sdk-js/src/announcements.ts: the window's pages at a cold launch,
 /// the "Announcements" section, the unread badge, the open screen's checks and what the player did with them (an event
 /// queue kept on the device). Every call is synchronous; the launch read and the screens' rounds run on a worker of
 /// their own, so nothing waits for them.
-class Announcements
+///
+/// This class builds the parts, wires them and passes the calls on; each part owns its state and its mutex.
+/// Mutexes (all leaves: nothing is called while one is held; the part named guards the state named):
+///   AnnouncementsCopies   the shared settings
+///   AnnouncementsTickets  the tickets by player and announcement
+///   AnnouncementsModule   the module's state in this run
+///   AnnouncementsBadges   the counts and the last value told; the handler has a mutex of its own
+///   AnnouncementsScreens  the list of open screens (a screen's own mutex is taken after it is released)
+///   AnnouncementsQueue    the last time stamp an entry was made at
+///   AnnouncementsSender   the rate limit's wait and the next wake
+///   AnnouncementsWindow   the open window, the launch's offered pages and the launch read
+///   AnnouncementsInboxReads the section's views
+///   AnnouncementsChecks   the item limit
+/// Named locks (taken across clients on one store) nest in one order only: the queue's `send` lock, then a player's
+/// copy lock or the shared settings' lock; the queue's `lock` of the two players of a move, the smaller key first,
+/// holds nothing else; a copy lock is never held while another named lock is taken.
+class Announcements : public OwnerData
 {
 public:
+    /// Nothing is read for the anonymous owner: the first player's own read is the first.
+    void adoptAnonymous(const std::string&) override {}
+    void merged(const std::string& previous, const std::string& current) override { move(previous, current); }
+    void deleted(const std::string& owner) override { drop(owner); }
+
     struct Deps
     {
         std::function<std::optional<std::string>()> subject;
@@ -70,12 +75,12 @@ public:
         std::function<void(const std::string&)> log;
     };
 
-    static constexpr std::int64_t launchReadMs = 3000;
-    static constexpr std::int64_t pressCheckMs = 2000;
-    static constexpr std::int64_t deferredWaitMs = 10LL * 60LL * 1000LL;
+    static constexpr std::int64_t launchReadMs = AnnouncementsWindow::launchReadMs;
+    static constexpr std::int64_t pressCheckMs = AnnouncementsChecks::pressCheckMs;
+    static constexpr std::int64_t deferredWaitMs = AnnouncementsSender::deferredWaitMs;
     /// An announcement on an open screen not confirmed this long loses its button, whatever the network does.
     static constexpr std::int64_t confirmedForMs = 60000;
-    static constexpr std::size_t queueMax = 100;
+    static constexpr std::size_t queueMax = AnnouncementsQueue::capacity;
 
     Announcements(const Resolved& opts, Api& api, KeyValueStore& store, Clock& clock, Deps deps);
     ~Announcements();
@@ -131,98 +136,31 @@ public:
     void post(std::function<void()> work);
     void screenClosed(const AnnouncementScreen::State* state);
 
-    /// The queue entry the queue may lose when it is full: the oldest `offered`, else the oldest popup `seen` of an
-    /// announcement with no close or click waiting. Nothing: none (a close or a click is never dropped for room).
-    static std::optional<std::size_t> droppable(const std::vector<Json>& entries);
-    static std::optional<AnnouncementItem> itemOf(const Json& raw);
-    static std::optional<AnnouncementButton> buttonAt(const AnnouncementItem& item, std::int64_t nowMs);
+    static std::optional<std::size_t> droppable(const std::vector<Json>& entries) { return AnnouncementsQueue::droppable(entries); }
+    static std::optional<AnnouncementItem> itemOf(const Json& raw) { return ann::itemOf(raw); }
+    static std::optional<AnnouncementButton> buttonAt(const AnnouncementItem& item, std::int64_t nowMs) { return ann::buttonAt(item, nowMs); }
 
 private:
-    struct ModuleTicket
-    {
-        int generation = 0;
-        bool verified = false;
-    };
-    struct View
-    {
-        std::string impressionId;
-        std::int64_t seenAt = 0;
-    };
-
-    std::string copyKey(const std::string& owner) const;
-    std::string queuePrefix(const std::string& owner) const;
-    std::string sharedKey() const;
-    std::int64_t nowSeconds() const;
-    std::int64_t wall() const;
-    Json loadCopy(const std::string& owner);
-    void editCopy(const std::string& owner, const std::function<void(Json&)>& edit);
-    void loadShared();
-    void takeSettings(const Json& json);
-    /// One change of the shared settings at a time: the stored record is read again under the lock and changed there.
-    void saveShared(const std::function<void(Json&)>& change);
-    /// The next request number of `owner`'s reads on this device: an answer replaces a part of the copy only when its
-    /// number is above the one that part last took.
-    std::int64_t nextSeq(const std::string& owner);
-    void remember(const std::string& owner, const std::vector<AnnouncementItem>& items);
-    std::optional<std::string> ticketOf(const std::string& owner, const std::string& id);
-    ModuleTicket ticketNow();
-    bool applies(const ModuleTicket& ticket, bool sawOn);
-    void markOffByRead();
-    void tellUnread();
-    void setUnread(const std::string& owner, int value);
-    std::optional<std::string> localeNow() const;
-    std::optional<AnnouncementPopup> readPopup(const std::string& owner);
-    AnnouncementInbox inboxView(const std::string& owner, const Json& copy, bool stale);
-    void beginWindow(const std::string& owner, const std::vector<std::string>& ids);
-    std::optional<View> viewOf(const std::string& owner, const std::string& id, const std::string& surface);
-    void readHere(const std::string& owner, const std::vector<std::string>& ids);
-    std::vector<Json> entries(const std::string& owner);
-    void queue(const std::string& owner, const std::string& id, const std::string& type, const std::string& surface, const std::string& impressionId,
-        std::int64_t at, std::optional<std::int64_t> seenAt);
-    AnnouncementsFlushResult sendFor(const std::string& owner);
-    std::vector<std::shared_ptr<AnnouncementScreen::State>> screensNow();
-    AnnouncementScreen openScreen(const std::string& surface, const std::vector<AnnouncementItem>& items, bool stale);
+    /// The module's read said it is off: badges, screens and the app are told.
+    void readWentOff();
 
     const Resolved& opts_;
-    Api& api_;
-    KeyValueStore& store_;
-    Clock& clock_;
     Deps deps_;
     std::shared_ptr<AnnouncementsLife> life_;
-    SingleFlight<AnnouncementsFlushResult> flushing_;
-    std::mutex mutex_;
-    bool sharedLoaded_ = false;
-    int openRefreshSeconds_ = 50;
-    int offlineDays_ = 7;
-    std::int64_t settingsVersion_ = 0;
-    int eventsMax_ = 30;
-    int recentMax_ = 1000;
-    std::map<std::string, int> unread_;
-    std::map<std::string, std::map<std::string, std::string>> tickets_;
-    std::map<std::string, std::set<std::string>> launchOffered_;
-    std::optional<std::pair<std::string, std::map<std::string, View>>> window_;
-    std::map<std::string, std::pair<std::string, View>> inboxViews_;
-    std::vector<std::weak_ptr<AnnouncementScreen::State>> screens_;
-    // The launch read.
-    bool launchDone_ = false;
-    std::optional<std::string> launchOwner_;
-    std::int64_t launchSentAt_ = 0;
-    std::shared_ptr<std::atomic<std::int64_t>> launchArrivedAt_;
-    std::shared_future<std::optional<AnnouncementPopup>> launchAnswer_;
-    bool launchUsed_ = false;
-    // The module's state in this run: the kept config only says what an offline launch shows.
-    bool moduleVerified_ = false;
-    bool moduleOnByConfig_ = true;
-    bool offByRead_ = false;
-    int moduleGeneration_ = 0;
-    std::int64_t backoffUntil_ = 0;
-    std::int64_t lastMade_ = 0;
-    std::optional<std::int64_t> wakeAt_;
-    std::size_t maxItems_ = static_cast<std::size_t>(-1);
-    std::optional<int> lastTold_;
-    std::mutex handlerMutex_;
-    std::function<void(int)> changed_;
     std::atomic<bool> stopped_{false};
+    AnnouncementsTiming timing_;
+    AnnouncementsWire wire_;
+    AnnouncementsCopies copies_;
+    AnnouncementsTickets tickets_;
+    AnnouncementsModule module_;
+    AnnouncementsBadges badges_;
+    AnnouncementsScreens screens_;
+    AnnouncementsQueue queue_;
+    AnnouncementsWindow window_;
+    AnnouncementsInboxReads inboxReads_;
+    AnnouncementsChecks checks_;
+    AnnouncementsSender sender_;
+    AnnouncementsMarks marks_;
     Worker worker_;
 };
 }  // namespace krtu::detail

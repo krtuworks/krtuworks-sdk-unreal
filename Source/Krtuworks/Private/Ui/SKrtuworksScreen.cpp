@@ -2,6 +2,7 @@
 
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
+#include "ExhaustiveSwitch.h"
 #include "KrtuworksConvert.h"
 #include "KrtuworksRemoteImage.h"
 #include "SKrtuworksParts.h"
@@ -121,6 +122,7 @@ void SKrtuworksScreen::Build()
 	const auto Add = [&Column](const TSharedRef<SWidget>& Widget, float Below = 0.0f) { Column->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, Below))[Widget]; };
 	bool bWide = false;
 
+	KRTU_EXHAUSTIVE_SWITCH_BEGIN
 	switch (Screen.kind)
 	{
 	case krtu::UiScreenKind::Age:
@@ -281,6 +283,14 @@ void SKrtuworksScreen::Build()
 		{
 			Add(Button(Say("error.retry"), false, krtu::UiAnswerKind::Retry, &InitialFocus), 8.0f);
 		}
+		if (Screen.signIn)
+		{
+			Add(Button(Say("age.signIn"), true, krtu::UiAnswerKind::SignIn), 8.0f);
+		}
+		if (Screen.startOver)
+		{
+			Add(Button(Say("error.startOver"), true, krtu::UiAnswerKind::StartOver), 8.0f);
+		}
 		Add(Button(Say("error.continue"), Screen.retry, krtu::UiAnswerKind::Continue, &InitialFocus));
 		BackAnswer = krtu::UiAnswerKind::Continue;
 		break;
@@ -367,6 +377,7 @@ void SKrtuworksScreen::Build()
 		break;
 	}
 	}
+	KRTU_EXHAUSTIVE_SWITCH_END
 
 	if (Look->bControllerHints)
 	{

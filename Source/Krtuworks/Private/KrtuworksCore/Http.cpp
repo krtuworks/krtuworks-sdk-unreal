@@ -1,6 +1,7 @@
 #include "KrtuworksCore/Http.h"
 
 #include <algorithm>
+#include <charconv>
 
 namespace krtu
 {
@@ -53,6 +54,17 @@ void Headers::remove(std::string_view name)
 {
     const auto key = httpLower(name);
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&key](const auto& entry) { return entry.first == key; }), entries_.end());
+}
+
+std::int64_t HttpLimits::announcedBytes(std::string_view name, std::string_view value) noexcept
+{
+    constexpr std::string_view wanted = "content-length";
+    if (name.size() != wanted.size() || !std::equal(name.begin(), name.end(), wanted.begin(), [](char a, char b) { return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b; })) return 0;
+    while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
+    while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
+    std::int64_t bytes = 0;
+    const auto [end, failure] = std::from_chars(value.data(), value.data() + value.size(), bytes);
+    return failure == std::errc() && end == value.data() + value.size() && bytes > 0 ? (std::min)(bytes, largestAnswerBytes) : 0;
 }
 
 std::string urlEncode(std::string_view text)

@@ -16,9 +16,6 @@ namespace krtu
 namespace
 {
 const std::vector<std::string> appTypes = {"GAME", "MOBILE_APP", "WEB_APP", "DESKTOP_APP"};
-const std::vector<std::string> platforms = {"STEAM", "EPIC", "XBOX", "PLAYSTATION", "NINTENDO", "IOS", "ANDROID", "WEB", "WINDOWS", "MACOS", "LINUX"};
-/// Consoles sign in with a code shown on the TV: the device client of each environment.
-const std::vector<std::string> consoles = {"XBOX", "PLAYSTATION", "NINTENDO"};
 constexpr int sends = 5;
 /// The server takes one write per slot per 10 s; the validator sits out a wait of at most writeWaitSeconds.
 constexpr double writeLimitSeconds = 10;
@@ -164,7 +161,8 @@ std::vector<std::string> configProblems(const AppConfig& config, const std::stri
     if (!isSlug(config.slug)) problems.push_back("slug is not the app's address name");
     if (!among(appTypes, config.type)) problems.push_back("type is one of " + join(appTypes, ", "));
     std::vector<std::pair<std::string, std::string>> wanted = {web ? std::make_pair(std::string("webClientId"), std::string("web")) : std::make_pair(std::string("clientId"), std::string("native"))};
-    if (among(consoles, platform)) wanted.emplace_back("deviceClientId", "device");
+    // A platform that signs in with a code shown on a TV has a device client in each environment.
+    if (Platforms::traits(platform).signIn == PlatformSignIn::DeviceCode) wanted.emplace_back("deviceClientId", "device");
     for (const char* name : {"TEST", "LIVE"})
     {
         const std::string env = name;
@@ -187,8 +185,9 @@ std::vector<std::string> configProblems(const AppConfig& config, const std::stri
 std::vector<std::string> platformProblems(const std::string& platform, bool hasPlatformServices)
 {
     std::vector<std::string> problems;
-    if (!among(platforms, platform)) problems.push_back("platform is one of " + join(platforms, ", "));
-    if (platform == "STEAM" && !hasPlatformServices) problems.push_back("STEAM needs the Steamworks services (platformServices) for its ticket and achievements");
+    const auto known = Platforms::find(platform);
+    if (!known) problems.push_back("platform is one of " + join(Platforms::names(), ", "));
+    else if (known->needsServices && !hasPlatformServices) problems.push_back(platform + " needs its platform services (platformServices) for its ticket and achievements");
     return problems;
 }
 

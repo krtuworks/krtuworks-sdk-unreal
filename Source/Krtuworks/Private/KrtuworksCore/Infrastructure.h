@@ -19,6 +19,7 @@
 #include "KrtuworksCore/Error.h"
 #include "KrtuworksCore/Http.h"
 #include "KrtuworksCore/Json.h"
+#include "KrtuworksCore/ProcessScope.h"
 #include "KrtuworksCore/Store.h"
 #include "KrtuworksCore/Types.h"
 
@@ -79,8 +80,6 @@ bool contains(std::string_view text, std::string_view part);
 std::string trimSpace(const std::string& text);
 /// The text's length as the server counts it (JavaScript's: UTF-16 units; a character past U+FFFF is two).
 std::size_t utf16Length(const std::string& text);
-/// The first `count` UTF-16 units of the text, never cutting a character.
-std::string firstUnits(const std::string& text, std::size_t count);
 /// The device as the server takes it: text trimmed and cut to its limits (os 40, osVersion 40, model 80, gpu 120), empty parts and numbers out of range left out.
 DeviceInfo cleanDevice(const DeviceInfo& device);
 
@@ -93,12 +92,31 @@ Json orNull(const std::optional<std::string>& value);
 
 // ── Concurrency ─────────────────────────────────────────────────────────
 
+/// A named section held in this process and, through the store's scope, in every process that shares the store. Both are let go together, the shared one first.
+class SharedLock
+{
+public:
+    SharedLock(std::unique_lock<std::mutex> inProcess, std::unique_ptr<ProcessHold> shared) : inProcess_(std::move(inProcess)), shared_(std::move(shared)) {}
+    SharedLock(SharedLock&&) noexcept = default;
+    SharedLock& operator=(SharedLock&&) = delete;
+
+private:
+    std::unique_lock<std::mutex> inProcess_;
+    std::unique_ptr<ProcessHold> shared_;
+};
+
 /// One-at-a-time sections by name, shared by every client in this process (two clients on one store
-/// guard the same records).
+/// guard the same records). A step that reads a stored record and writes it back takes its section with `take(name, store)`: held in this process and in
+/// every process that shares the store. `inProcess` alone is for what only this process can reach (it is the first half of the other).
 class NamedLocks
 {
 public:
-    static std::unique_lock<std::mutex> take(const std::string& name);
+    static std::unique_lock<std::mutex> inProcess(const std::string& name);
+    /// The section `name` in this process and in every process that shares `store` (the scope the store names: `KeyValueStore::processScope`).
+    static SharedLock take(const std::string& name, KeyValueStore& store);
+    /// The section `name` in this process first, then in every process that shares the store (`scope`; nothing is read as one process); always in that
+    /// order, and both are let go on every way out. A scope that cannot be taken in time throws: the step never goes on without the lock.
+    static SharedLock take(const std::string& name, const std::shared_ptr<ProcessScope>& scope);
 };
 
 /// One run at a time: callers that come while a run is going wait for it and get its result (or its
@@ -156,6 +174,8 @@ public:
     void post(std::function<void()> task);
     /// Waits until everything posted before this call has run (at once when called from the worker itself).
     void drain();
+    /// How many pieces were posted since the worker started.
+    std::uint64_t postedSoFar();
     /// Runs what is queued, then ends the thread.
     void stop();
 
@@ -242,6 +262,7 @@ struct Resolved
     std::optional<DeviceInfo> device;
     std::optional<std::string> locale;
     bool sessions = true;
+    bool autoPlatformSignIn = true;
     int positionSampleSeconds = 10;
     std::function<void(std::chrono::milliseconds, const CancelToken&)> delay;
     std::function<std::int64_t()> wallClockMs;
@@ -253,6 +274,9 @@ struct Resolved
 
     /// A game (and not an app): levels, deaths and Steam are for games only.
     bool game() const noexcept { return type == "GAME"; }
+
+    /// What the platform's name means to the SDK.
+    PlatformDescriptor traits() const { return Platforms::traits(platform); }
 
     static Resolved from(const Options& options);
 };

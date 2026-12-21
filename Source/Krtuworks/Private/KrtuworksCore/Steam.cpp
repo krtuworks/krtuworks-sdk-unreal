@@ -78,12 +78,17 @@ std::optional<bool> SteamAchievementSync::waitAuthorization(const std::string& o
 
 std::optional<std::string> SteamAchievementSync::webApiTicket()
 {
+    return webApiTicketFor(ticketIdentity);
+}
+
+std::optional<std::string> SteamAchievementSync::webApiTicketFor(const std::string& identity)
+{
     if (!steam_->userAvailable())
     {
         return std::nullopt;
     }
     std::unique_lock<std::mutex> lock(mutex_);
-    const std::uint32_t handle = steam_->requestWebApiTicket(ticketIdentity);
+    const std::uint32_t handle = steam_->requestWebApiTicket(identity);
     if (handle == 0)
     {
         return std::nullopt;

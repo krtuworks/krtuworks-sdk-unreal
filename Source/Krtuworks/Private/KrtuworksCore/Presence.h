@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Api.h"
+#include "OwnerData.h"
 
 namespace krtu::detail
 {
@@ -16,9 +17,13 @@ namespace krtu::detail
 /// with a localization token and the params its line uses), the game says which one is true now, and this writes
 /// Steam's keys. Same rules as the JS and Unity packages. Every platform write goes through one mutex, so the
 /// keys on Steam are always one call's whole set.
-class Presence
+class Presence : public OwnerData
 {
 public:
+    void adoptAnonymous(const std::string&) override {}
+    void merged(const std::string&, const std::string&) override {}
+    void deleted(const std::string& owner) override { store_.remove(cacheKey(owner)); }
+
     /// `platform` is the platform's rich presence; null when the game has none (set() then says no_platform).
     Presence(const Resolved& opts, Api& api, KeyValueStore& store, PlatformPresence* platform, std::function<std::optional<std::string>()> subject, std::function<bool()> moduleOn,
              std::function<std::optional<std::string>()> level, std::function<std::int64_t()> activeSeconds, std::function<void(const std::string&)> log);

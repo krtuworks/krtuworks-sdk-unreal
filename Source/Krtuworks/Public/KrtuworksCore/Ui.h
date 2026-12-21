@@ -79,7 +79,7 @@ struct KRTU_API UiScreen
     /// The years the age screen offers, newest first.
     std::vector<int> years;
     AgeProblem problem = AgeProblem::None;
-    /// Whether the screen offers "Sign in with Krtuworks ID".
+    /// Whether the screen offers "Sign in with Krtuworks ID" (Age and Error).
     bool signIn = false;
     // Age and Terms
     std::string termsUrl;
@@ -90,6 +90,8 @@ struct KRTU_API UiScreen
     // Error
     std::string message;
     bool retry = false;
+    /// Whether the screen offers "Start again as a new guest" (a guest key the server would not open).
+    bool startOver = false;
     // Waiting: the sign-in address that was opened.
     std::string url;
     // Device: the code, the address to go to, the complete address (with the code) the QR holds, the QR's dark
@@ -112,6 +114,8 @@ enum class UiAnswerKind
     Birth,
     Accept,
     SignIn,
+    /// Error: start again as a new guest.
+    StartOver,
     Offline,
     /// Conflict: keep card `card`.
     Keep,
@@ -364,34 +368,12 @@ public:
     const std::string& locale() const { return options_.locale; }
 
 private:
-    struct HostClosed
-    {
-    };
-    struct AgeOutcome;
-
-    std::optional<std::string> playerSubject() const;
-    /// The player who opened a save screen is the one who answers it; otherwise their bytes or choice would reach another account.
-    void assertSamePlayer(const std::optional<std::string>& owner) const;
-    Player signInBrowser(const CancelToken& external);
-    Player signInDevice(const CancelToken& external);
-    UiResult failOffline(const ErrorScreen& screen);
-    AgeOutcome askAge(AgeProblem first);
-    UiResult guestFlow();
-    std::optional<ErrorScreen> gateProblem() const;
-    void rememberUnderage(const std::string& birthDate);
-    bool underageNow() const;
-    UiScreen deviceScreen(const DeviceLink& link, bool expired) const;
-    SaveCard card(const std::string& label, const std::string& savedAt, std::int64_t sizeBytes, const std::string& slot, const std::optional<std::string>& bytes) const;
-    UiAnswer once(const UiScreen& screen);
-    std::int64_t nowMs() const;
-    int offsetAt(std::int64_t unixMs) const;
+    /// The screen flows: each owns its own state, this class forwards to them.
+    struct Flows;
 
     std::shared_ptr<Client> client_;
     std::shared_ptr<UiHost> host_;
     UiOptions options_;
-    /// One screen flow at a time; a flow that starts another (the reminder's Link, the age screen's sign-in) holds it already.
-    std::recursive_mutex flow_;
-    std::atomic<bool> reminding_{false};
-    std::atomic<bool> askingCrash_{false};
+    std::shared_ptr<Flows> flows_;
 };
 }  // namespace krtu

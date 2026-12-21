@@ -1,6 +1,7 @@
 #include "RemoteConfig.h"
 
 #include <algorithm>
+#include <iterator>
 #include <vector>
 
 namespace krtu::detail
@@ -24,11 +25,6 @@ std::vector<long long> configVersionParts(const std::string& version)
     return parts;
 }
 }  // namespace
-
-const char* const RemoteConfig::modules[22] = {
-    "sessions", "progression", "combat", "economy", "items", "ui", "performance", "settings", "errors", "bugReports", "achievements", "stats", "cloudSave", "remoteConfig", "abTests", "customEvents",
-    "leaderboards", "presence", "positions", "crashReports", "purchases", "announcements",
-};
 
 RemoteConfig::RemoteConfig(const Resolved& opts, Api& api, KeyValueStore& store) : opts_(opts), api_(api), store_(store), value_(Json::object())
 {
@@ -85,7 +81,7 @@ bool RemoteConfig::refresh()
 
 bool RemoteConfig::moduleOn(const std::string& module) const
 {
-    if (!opts_.game() && (module == "progression" || module == "combat" || module == "positions")) return false;
+    if (!opts_.game() && std::find(std::begin(contract::gameModules), std::end(contract::gameModules), module) != std::end(contract::gameModules)) return false;
     std::lock_guard<std::mutex> lock(mutex_);
     const auto& setting = value_["config"]["modules"][module];
     return !setting.isBool() || setting.asBool();

@@ -100,6 +100,7 @@ public:
     explicit SteamAchievementSync(std::unique_ptr<SteamBackend> steam, std::chrono::milliseconds ticketWait = defaultTicketWait);
 
     std::optional<std::string> webApiTicket() override;
+    std::optional<std::string> webApiTicketFor(const std::string& identity) override;
     /// Cancels a ticket webApiTicket() gave that never left for the server (a ticket that was sent stays valid).
     void cancelWebApiTicket(const std::string& ticket) override;
     std::vector<std::string> unlockedAchievements() override;

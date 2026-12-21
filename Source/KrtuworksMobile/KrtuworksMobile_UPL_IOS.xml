@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Krtuworks Mobile on iOS: the Mobile Ads app id in the app's property list, when ads are switched on. -->
+<root>
+	<init>
+		<setBoolFromProperty result="bKrtuAds" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="bAds" default="false" />
+		<setStringFromProperty result="KrtuAdsAppId" ini="Game" section="/Script/KrtuworksMobile.KrtuworksMobileSettings" property="AdsIosAppId" default="" />
+	</init>
+	<iosPListUpdates>
+		<if condition="bKrtuAds">
+			<true>
+				<addElements tag="dict" once="true">
+					<key>GADApplicationIdentifier</key>
+					<string>$S(KrtuAdsAppId)</string>
+				</addElements>
+			</true>
+		</if>
+	</iosPListUpdates>
+</root>

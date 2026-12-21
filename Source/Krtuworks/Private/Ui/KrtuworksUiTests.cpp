@@ -13,7 +13,9 @@
 #include "KrtuworksRemoteImage.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "SKrtuworksAnnouncements.h"
+#include "KrtuworksAnnouncementPictures.h"
+#include "SKrtuworksAnnouncementInbox.h"
+#include "SKrtuworksAnnouncementWindow.h"
 #include "UnrealClient.h"
 #include "KrtuworksCore/Qr.h"
 #include "KrtuworksCore/Ui.h"
@@ -316,18 +318,18 @@ bool FKrtuworksUiAnnouncementsTest::RunTest(const FString& Parameters)
 	}));
 	// The page's button, then the close cross and the two arrows (the first page has no previous one to show, but it is there).
 	TestTrue(TEXT("the window draws its page button"), CountOf(Window, Button) >= 1);
-	TestTrue(TEXT("the window draws its close cross and its arrows"), CountOf(Window, FName(TEXT("SRoundButton"))) >= 3);
+	TestTrue(TEXT("the window draws its close cross and its arrows"), CountOf(Window, FName(TEXT("SKrtuworksRoundButton"))) >= 3);
 	TestTrue(TEXT("the first page has a picture in memory"), Window->FirstPictureSettled());
 	Window->Dispose();
 	TestFalse(TEXT("disposing the window ends nothing by itself"), bEnded);
 
 	const std::shared_ptr<krtu::AnnouncementScreen> Section = std::make_shared<krtu::AnnouncementScreen>(krtu::AnnouncementScreen::sample("inbox", SampleItems(), true));
 	const TSharedRef<SKrtuworksAnnouncementInbox> Inbox = SNew(SKrtuworksAnnouncementInbox).Look(Look).Screen(Section).Stale(true);
-	TestEqual(TEXT("the section lists every announcement as a row"), CountOf(Inbox, FName(TEXT("SListRow"))), 5);
+	TestEqual(TEXT("the section lists every announcement as a row"), CountOf(Inbox, FName(TEXT("SKrtuworksListRow"))), 5);
 	Inbox->Dispose();
 	const std::shared_ptr<krtu::AnnouncementScreen> Empty = std::make_shared<krtu::AnnouncementScreen>(krtu::AnnouncementScreen::sample("inbox", {}));
 	const TSharedRef<SKrtuworksAnnouncementInbox> None = SNew(SKrtuworksAnnouncementInbox).Look(Look).Screen(Empty);
-	TestEqual(TEXT("an empty section lists nothing"), CountOf(None, FName(TEXT("SListRow"))), 0);
+	TestEqual(TEXT("an empty section lists nothing"), CountOf(None, FName(TEXT("SKrtuworksListRow"))), 0);
 	None->Dispose();
 	FKrtuworksAnnouncementPictures::SetSource(nullptr);
 	return true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KrtuworksCore/Export.h"
+#include "KrtuworksCore/ProcessScope.h"
 
 #include <functional>
 #include <map>
@@ -23,6 +24,8 @@ public:
     virtual void set(const std::string& key, const std::string& value) = 0;
     virtual void remove(const std::string& key) = 0;
     virtual std::vector<std::string> keys(const std::string& prefix) = 0;
+    /// Who shares this store: what the identity lock reaches (ProcessScope). Every store of the SDK names its scope; a store that names none (nothing) is read as `ProcessScope::single()`.
+    virtual std::shared_ptr<ProcessScope> processScope() { return nullptr; }
 };
 
 /// Kept in this process only (tests, tools).
@@ -33,6 +36,7 @@ public:
     void set(const std::string& key, const std::string& value) override;
     void remove(const std::string& key) override;
     std::vector<std::string> keys(const std::string& prefix) override;
+    std::shared_ptr<ProcessScope> processScope() override { return ProcessScope::single(); }
 
 private:
     std::mutex mutex_;
@@ -70,19 +74,37 @@ private:
 };
 
 /// The store as files: one file per key (the name is the key in base64url, so any key is a file name, never
-/// a path), written atomically.
+/// a path), written atomically. A key longer than `longKeyChars` would make a name that Windows' 260-character
+/// paths cannot hold: its file is named by a hash of the key (`h-<hex>.v`) and the key itself is kept beside it
+/// (`h-<hex>.k`), where `keys` finds it. A value written under the long name of an earlier version is still read, and moves to the hashed
+/// name when written again.
 class KRTU_API FileStore : public KeyValueStore
 {
 public:
-    explicit FileStore(std::shared_ptr<FileSystem> files);
+    /// `scope`: who shares these files: the sections that read a record and write it back are held in every such process. `ProcessScope::sharedFolder` where the player can start the game twice, `ProcessScope::single()` (the default) where one instance runs.
+    explicit FileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<ProcessScope> scope = nullptr);
     std::optional<std::string> get(const std::string& key) override;
     void set(const std::string& key, const std::string& value) override;
     void remove(const std::string& key) override;
     std::vector<std::string> keys(const std::string& prefix) override;
+    std::shared_ptr<ProcessScope> processScope() override { return scope_; }
+
+    /// The longest key whose file is named by the key itself.
+    static constexpr std::size_t longKeyChars = 96;
 
 protected:
+    /// The file of `key`'s value: its base64url, or for a long key a hash of it.
     static std::string fileNameOf(const std::string& key);
+    /// The bytes in `key`'s file (a long key's file under the name an earlier version gave it too); nothing when there is none.
+    std::optional<std::string> readFile(const std::string& key);
+    /// Writes `bytes` as `key`'s file, with the key beside it when it is long.
+    void writeFile(const std::string& key, const std::string& bytes);
+    /// Removes `key`'s file and what was kept beside it.
+    void removeFile(const std::string& key);
     std::shared_ptr<FileSystem> files_;
+
+private:
+    std::shared_ptr<ProcessScope> scope_;
 };
 
 /// Where the 32-byte key that seals the secret files lives (the platform's own secret storage).
@@ -103,7 +125,8 @@ public:
 class KRTU_API SealedFileStore : public FileStore
 {
 public:
-    SealedFileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<MasterKey> master);
+    /// `scope`: who shares these files: `ProcessScope::sharedFolder` where the player can start the game twice, `ProcessScope::single()` where the system runs one instance. It is named, never assumed.
+    SealedFileStore(std::shared_ptr<FileSystem> files, std::shared_ptr<MasterKey> master, std::shared_ptr<ProcessScope> scope);
     std::optional<std::string> get(const std::string& key) override;
     void set(const std::string& key, const std::string& value) override;
 

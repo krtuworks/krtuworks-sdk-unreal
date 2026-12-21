@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "Text.h"
+
 namespace krtu::detail
 {
 namespace
@@ -12,15 +14,6 @@ constexpr std::size_t presenceValueBytes = 256;
 constexpr const char* presenceDisplayKey = "steam_display";
 constexpr const char* presenceGroupKey = "steam_player_group";
 constexpr const char* presenceGroupSizeKey = "steam_player_group_size";
-
-/// At most `limit` bytes of `text`, cut where a UTF-8 character starts (never inside one).
-std::string presenceCut(const std::string& text, std::size_t limit)
-{
-    if (text.size() <= limit) return text;
-    std::size_t end = limit;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
-    return text.substr(0, end);
-}
 }  // namespace
 
 Presence::Presence(const Resolved& opts, Api& api, KeyValueStore& store, PlatformPresence* platform, std::function<std::optional<std::string>()> subject, std::function<bool()> moduleOn,
@@ -132,10 +125,10 @@ PresenceResult Presence::apply(const std::string& owner, const std::string& key,
     for (const auto& name : state->params)
     {
         const auto given = params.find(name);
-        std::string value = given != params.end() ? presenceCut(given->second, presenceValueBytes) : std::string();
+        std::string value = given != params.end() ? clipBytes(given->second, presenceValueBytes) : std::string();
         if (value.empty() && name == "LEVEL")
         {
-            if (const auto level = level_()) value = presenceCut(*level, presenceValueBytes);
+            if (const auto level = level_()) value = clipBytes(*level, presenceValueBytes);
             autoLevel = !value.empty();
         }
         else if (value.empty() && name == "SESSION_MINUTES")
@@ -163,7 +156,7 @@ PresenceResult Presence::apply(const std::string& owner, const std::string& key,
     }
     if (group_)
     {
-        if (!platform_->setRichPresence(presenceGroupKey, presenceCut(*group_, presenceValueBytes))) return rejected();
+        if (!platform_->setRichPresence(presenceGroupKey, clipBytes(*group_, presenceValueBytes))) return rejected();
         if (groupSize_ && !platform_->setRichPresence(presenceGroupSizeKey, std::to_string(*groupSize_))) return rejected();
     }
     if (!platform_->setRichPresence(presenceDisplayKey, state->token)) return rejected();

@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "Infrastructure.h"
+#include "OwnerData.h"
 #include "KrtuworksCore/Crypto.h"
 
 namespace krtu::detail
@@ -45,6 +46,11 @@ MirrorStep CloudMirror::decide(const std::string& kind, const std::optional<std:
     return MirrorStep::Offer;
 }
 
+void CloudMirror::dropOwner(const std::string& owner)
+{
+    removeUnder(store_, "krtu:" + clientId_ + ":cloudAgreed:" + owner + ":");
+}
+
 std::string CloudMirror::agreedKey(const std::string& owner, const std::string& account) const
 {
     return "krtu:" + clientId_ + ":cloudAgreed:" + owner + ":" + account;
@@ -63,10 +69,16 @@ CloudMirror::Agreed CloudMirror::loadAgreed(const std::string& key)
     return agreed;
 }
 
-void CloudMirror::saveAgreed(const std::string& key, const Agreed& agreed)
+void CloudMirror::recordAgreed(const std::string& key, const std::string& slot, const std::optional<std::string>& hash)
 {
+    const auto lock = NamedLocks::take(key + ":lock", store_);
+    auto stored = loadAgreed(key);
+    const auto had = stored.find(slot);
+    if (had != stored.end() ? hash == std::optional<std::string>(had->second) : !hash) return;
+    if (hash) stored[slot] = *hash;
+    else stored.erase(slot);
     auto kept = Json::object();
-    for (const auto& entry : agreed) kept[entry.first] = entry.second;
+    for (const auto& entry : stored) kept[entry.first] = entry.second;
     putJson(store_, key, kept);
 }
 
@@ -110,7 +122,8 @@ void CloudMirror::syncOnce(const std::string& owner, const std::string& account,
                 problem_("platform_" + err.code(), slot.key);
             }
         }
-        saveAgreed(key, agreed);
+        const auto now = agreed.find(slot.key);
+        recordAgreed(key, slot.key, now != agreed.end() ? std::optional<std::string>(now->second) : std::nullopt);
     }
 }
 
@@ -203,9 +216,7 @@ void CloudMirror::afterChoice(const std::string& owner, const std::string& accou
         if (!cloud_.enabled()) return;
         const auto onPlatform = cloud_.readFile(fileName(slot));
         const auto key = agreedKey(owner, account);
-        auto agreed = loadAgreed(key);
-        if (onPlatform) agreed[slot] = toHex(sha256(onPlatform->data));
-        saveAgreed(key, agreed);
+        if (onPlatform) recordAgreed(key, slot, toHex(sha256(onPlatform->data)));
         leftAlone_.erase(slot);
         syncOnce(owner, account, sessionId, slot, raised);
     }

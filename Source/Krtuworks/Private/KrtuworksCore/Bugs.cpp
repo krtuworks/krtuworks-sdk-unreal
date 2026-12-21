@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "KrtuworksCore/Crypto.h"
+#include "Text.h"
 
 namespace krtu::detail
 {
@@ -24,18 +25,9 @@ constexpr std::size_t bugsLogBytes = 32768;
 constexpr std::size_t bugsLogBodyBytes = 90000;
 constexpr std::size_t bugsLogLine = 1000;
 constexpr std::int64_t bugsRetryMs = 60000;
-constexpr std::size_t bugsToldKept = 200;
+constexpr std::size_t bugsToldKept = ToldFixes::maxKept;
 
 
-
-/// At most `limit` bytes of `text`, cut where a UTF-8 character starts (never inside one).
-std::string bugsCut(const std::string& text, std::size_t limit)
-{
-    if (text.size() <= limit) return text;
-    std::size_t end = limit;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
-    return text.substr(0, end);
-}
 
 bool bugsFinite(double value)
 {
@@ -70,7 +62,7 @@ bool bugsScreenshotRefused(const Error& e)
 
 BugReports::BugReports(const Resolved& opts, KeyValueStore& store, Api& api, std::function<std::string()> owner, std::function<std::optional<std::string>()> subject,
                        std::function<bool(const std::string& who, const BugReportView&)> fixedTold)
-    : opts_(opts), store_(store), api_(api), owner_(std::move(owner)), subject_(std::move(subject)), fixedTold_(std::move(fixedTold))
+    : opts_(opts), store_(store), api_(api), owner_(std::move(owner)), subject_(std::move(subject)), fixedTold_(std::move(fixedTold)), told_(store, [this](const std::string& who) { return fixedKey(who); })
 {
 }
 
@@ -94,10 +86,10 @@ Json BugReports::reportBody(const BugReportInput& input, const std::string& repo
 {
     const auto& list = categories();
     if (std::find(list.begin(), list.end(), input.category) == list.end()) throw std::invalid_argument("category is one of CRASH, GAMEPLAY, GRAPHICS, AUDIO, PERFORMANCE, CONTROLS, TEXT, OTHER");
-    const auto description = trimSpace(input.description);
+    const auto description = trimSpace(wellFormed(input.description));
     if (description.empty() || utf16Length(description) > bugsMaxDescription) throw std::invalid_argument("description is what the player wrote, 1-4000 characters");
     // The level the SDK saw is cut to fit; one the game names must fit.
-    const auto place = input.level ? input.level : (level ? std::optional<std::string>(firstUnits(*level, 200)) : std::nullopt);
+    const auto place = input.level ? input.level : (level ? std::optional<std::string>(clipText(*level, 200)) : std::nullopt);
     if (place && (trimSpace(*place).empty() || utf16Length(*place) > 200)) throw std::invalid_argument("level is 1-200 characters");
     const auto rate = input.fps ? input.fps : fps;
     if (rate && (!bugsFinite(*rate) || *rate < 0 || *rate > 1000)) throw std::invalid_argument("fps is a number from 0 to 1000");
@@ -197,7 +189,7 @@ void BugReports::noteEvent(const WireEvent& event)
 
 void BugReports::log(const std::string& message)
 {
-    const auto line = isoNow() + " " + bugsCut(message, bugsLogLine);
+    const auto line = isoNow() + " " + clipText(message, bugsLogLine);
     const auto who = owner_();
     std::lock_guard<std::mutex> lock(mutex_);
     logLines_.push_back(NotedLine{who, line});
@@ -238,7 +230,7 @@ std::string BugReports::report(const BugReportInput& input, const std::optional<
     if (input.screenshot) waiting["screenshot"] = Json::object({{"bytes", base64(*input.screenshot)}, {"type", *shotType}});
     putJson(store_, prefix(who) + reportId, waiting);
     const auto player = subject_();
-    if (player && !store_.get(fixedKey(*player))) putJson(store_, fixedKey(*player), Json::object({{"told", Json::array()}}));
+    if (player) told_.keepRecord(*player);
     return reportId;
 }
 
@@ -273,6 +265,22 @@ bool BugReports::afterFailure(const Error& e, const std::string& key, const Json
     {
         store_.remove(key);
         result.dropped.push_back(BugDropped{reportId, e.code(), false});
+        return true;
+    }
+    if (e.status() == 500 && !e.authLayer())
+    {
+        // An error of the server's own: this report goes after the others, and is given up only when the server keeps taking others.
+        if (refusals_.refused({reportId}) == Refusal::GiveUp)
+        {
+            store_.remove(key);
+            result.dropped.push_back(BugDropped{reportId, e.code(), w.getString("bugId").has_value()});
+            return true;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            waitUntil_[reportId] = now + bugsWaitMs(e);
+        }
+        if (!result.stoppedBy) result.stoppedBy = e.code();
         return true;
     }
     // Anything else (no answer, a busy or closed server, a player in a merge, a ban, the module off for now) keeps
@@ -368,6 +376,7 @@ BugFlushResult BugReports::flush()
                 std::lock_guard<std::mutex> lock(mutex_);
                 waitUntil_.erase(reportId);
             }
+            refusals_.served({reportId});
             result.sent += 1;
         }
         catch (const Error& e)
@@ -390,7 +399,12 @@ std::vector<BugReportView> BugReports::mine()
     std::vector<BugReportView> reports;
     for (const auto& item : answer.body()["reports"].items())
         if (item.isObject()) reports.push_back(BugReportView::fromJson(item));
-    if (player) tellFixed(*player, reports);
+    if (player)
+    {
+        told_.tell<BugReportView>(
+            *player, [this, &player] { return subject_() == player; }, [&reports](const std::optional<std::vector<std::string>>& told) { return newlyFixed(reports, told); },
+            [](const BugReportView& report) { return report.id; }, [this, &player](const BugReportView& report) { return fixedTold_ && fixedTold_(*player, report); });
+    }
     if (subject_() != player) throw Error("context_changed", "The player changed while the reports were read; they were dropped.");
     return reports;
 }
@@ -398,52 +412,12 @@ std::vector<BugReportView> BugReports::mine()
 void BugReports::checkFixed()
 {
     const auto player = subject_();
-    if (player && store_.get(fixedKey(*player))) mine();
-}
-
-void BugReports::tellFixed(const std::string& who, const std::vector<BugReportView>& reports)
-{
-    std::lock_guard<std::recursive_mutex> lock(tellMutex_);
-    if (telling_) return;
-    telling_ = true;
-    struct Done
-    {
-        bool& flag;
-        ~Done() { flag = false; }
-    } done{telling_};
-    tellFixedLocked(who, reports);
-}
-
-void BugReports::tellFixedLocked(const std::string& who, const std::vector<BugReportView>& reports)
-{
-    std::optional<std::vector<std::string>> told;
-    if (const auto kept = getJson(store_, fixedKey(who)); kept && kept->isObject())
-    {
-        told.emplace();
-        for (const auto& id : (*kept)["told"].items())
-            if (id.isString()) told->push_back(id.asString());
-    }
-    // Another player came in while the record was read: the fixes are theirs to hear when they are back.
-    if (subject_() != std::optional<std::string>(who)) return;
-    const auto result = newlyFixed(reports, told);
-    std::set<std::string> untold;
-    for (const auto& report : result.fixed)
-    {
-        // A fix counts as told only when the game listens; otherwise it waits for the next look.
-        bool heard = false;
-        quietly([this, &who, &report, &heard] { heard = fixedTold_ && fixedTold_(who, report); });
-        if (!heard) untold.insert(report.id);
-    }
-    auto ids = Json::array();
-    for (const auto& id : result.told)
-        if (untold.count(id) == 0) ids.push(id);
-    putJson(store_, fixedKey(who), Json::object({{"told", ids}}));
+    if (player && told_.hasRecord(*player)) mine();
 }
 
 void BugReports::drop(const std::string& owner)
 {
-    for (const auto& key : store_.keys(prefix(owner))) store_.remove(key);
-    store_.remove(fixedKey(owner));
+    allOf({[&] { removeUnder(store_, prefix(owner)); }, [&] { told_.drop(owner); }});
     std::lock_guard<std::mutex> lock(mutex_);
     events_.erase(std::remove_if(events_.begin(), events_.end(), [&owner](const NotedEvent& e) { return e.owner == owner; }), events_.end());
     logLines_.erase(std::remove_if(logLines_.begin(), logLines_.end(), [&owner](const NotedLine& l) { return l.owner == owner; }), logLines_.end());

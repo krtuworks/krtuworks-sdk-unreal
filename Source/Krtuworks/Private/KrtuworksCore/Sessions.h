@@ -20,7 +20,7 @@ class SessionKeeper
 {
 public:
     SessionKeeper(const Resolved& opts, Api& api, std::function<std::optional<std::string>()> subject, std::function<std::optional<std::string>()> platformTicket,
-                  std::function<void(const std::string&)> cancelTicket = nullptr);
+                  std::function<void(const std::string&)> cancelTicket = nullptr, std::function<std::optional<Json>()> platformProof = nullptr);
 
     /// The session of the player who plays now, if one is open.
     std::optional<SessionInfo> session() const;
@@ -71,10 +71,12 @@ private:
     const Resolved& opts_;
     Api& api_;
     std::function<std::optional<std::string>()> subject_;
-    /// A Steam ticket for the session's ownership check, when the platform gives one.
+    /// A platform ticket for the session's ownership check, when the platform gives one.
     std::function<std::optional<std::string>()> platformTicket_;
     /// Cancels a ticket that was asked for and never sent.
     std::function<void(const std::string&)> cancelTicket_;
+    /// The game identity's proof for the session open, when there is one; used when there is no platform ticket.
+    std::function<std::optional<Json>()> platformProof_;
     std::chrono::steady_clock::time_point started_;
     mutable std::mutex mutex_;
     std::optional<SessionInfo> current_;

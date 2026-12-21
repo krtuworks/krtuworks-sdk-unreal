@@ -6,6 +6,7 @@
 #include <string>
 
 #include "Api.h"
+#include "ContractData.h"
 
 namespace krtu::detail
 {
@@ -16,7 +17,7 @@ class RemoteConfig
 {
 public:
     /// The SDK modules the owner switches per app and environment.
-    static const char* const modules[22];
+    static constexpr const auto& modules = contract::modules;
 
     RemoteConfig(const Resolved& opts, Api& api, KeyValueStore& store);
 

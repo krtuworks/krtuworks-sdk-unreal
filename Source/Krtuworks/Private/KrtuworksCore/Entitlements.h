@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Api.h"
+#include "OwnerData.h"
 
 namespace krtu::detail
 {
@@ -15,9 +16,13 @@ namespace krtu::detail
 /// order: what the server confirmed with the platform in this launch (a session answer item with `checked`), then
 /// the platform client's own answer (Steam took the money and is authoritative when the server could not check),
 /// then the last answer the server gave, kept from an earlier launch or fetched.
-class Entitlements
+class Entitlements : public OwnerData
 {
 public:
+    void adoptAnonymous(const std::string&) override {}
+    void merged(const std::string&, const std::string&) override {}
+    void deleted(const std::string& owner) override { store_.remove(key(owner)); }
+
     /// `platform` is the platform client's ownership answer; null when the game has none.
     Entitlements(const Resolved& opts, Api& api, KeyValueStore& store, PlatformOwnership* platform, std::function<std::optional<std::string>()> subject);
 
